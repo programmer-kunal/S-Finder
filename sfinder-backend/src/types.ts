@@ -68,13 +68,19 @@ export interface DiscoverResponse {
   diagnostic?: PipelineDiagnostic;
 }
 
+export interface ExecutionContext {
+  waitUntil(promise: Promise<any>): void;
+}
+
 export interface Env {
   GEMINI_API_KEY?: string;
   PRIMARY_MODEL?: string;
   MAX_CANDIDATES?: string;
   MAX_TVMAZE_CALLS?: string;
+  MAX_WIKIPEDIA_CALLS?: string;
   GEMINI_TIMEOUT_MS?: string;
   TVMAZE_TIMEOUT_MS?: string;
+  WIKIPEDIA_TIMEOUT_MS?: string;
   CACHE_TTL_SECONDS?: string;
   RETRY_DELAY_MS?: string;
   DB?: any;
@@ -118,7 +124,9 @@ export type DiagnosticStage =
 export type RejectionReason =
   | "NO_TVMAZE_RESULTS"
   | "NO_WIKIDATA_RESULTS"
+  | "NO_WIKIPEDIA_RESULTS"
   | "NOT_A_FILM"
+  | "NOT_ENTERTAINMENT"
   | "SCORE_BELOW_THRESHOLD"
   | "BUDGET_EXCEEDED"
   | "LOOKUP_ERROR"
@@ -138,6 +146,7 @@ export interface PipelineDiagnostic {
   geminiDurationMs?: number;
   tvmazeDurationMs?: number;
   wikidataDurationMs?: number;
+  wikipediaDurationMs?: number;
   relevanceDurationMs?: number;
   geminiHttpStatus?: number;
   geminiErrorCode?: number;
@@ -151,6 +160,7 @@ export interface PipelineDiagnostic {
   retrySucceeded?: boolean;
   tvmazeCallsUsed: number;
   wikidataCallsUsed?: number;
+  wikipediaCallsUsed?: number;
   catalogRecordsReturned: number;
   candidateRejections: CandidateRejection[];
   finalMode: SearchMode;

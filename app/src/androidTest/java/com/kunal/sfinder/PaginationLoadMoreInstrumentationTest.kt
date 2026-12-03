@@ -40,14 +40,19 @@ class PaginationLoadMoreInstrumentationTest {
             val items = when (page) {
                 1 -> listOf(
                     createItem("item-1", "Comedy Show 1", 2021),
-                    createItem("item-2", "Comedy Show 2", 2022)
-                )
-                2 -> listOf(
+                    createItem("item-2", "Comedy Show 2", 2022),
                     createItem("item-3", "Comedy Show 3", 2023),
                     createItem("item-4", "Comedy Show 4", 2024)
                 )
+                2 -> listOf(
+                    createItem("item-5", "Comedy Show 5", 2025),
+                    createItem("item-6", "Comedy Show 6", 2026),
+                    createItem("item-7", "Comedy Show 7", 2027),
+                    createItem("item-8", "Comedy Show 8", 2028)
+                )
                 3 -> listOf(
-                    createItem("item-5", "Comedy Show 5", 2025)
+                    createItem("item-9", "Comedy Show 9", 2029),
+                    createItem("item-10", "Comedy Show 10", 2030)
                 )
                 else -> emptyList()
             }
@@ -58,9 +63,9 @@ class PaginationLoadMoreInstrumentationTest {
                     mode = DiscoveryMode.AI_ENHANCED,
                     disclaimer = "Mock pagination",
                     fallbackUsed = false,
-                    totalCount = 5,
+                    totalCount = 10,
                     page = page,
-                    limit = 2,
+                    limit = 4,
                     hasMore = page < 3
                 )
             )
@@ -131,8 +136,14 @@ class PaginationLoadMoreInstrumentationTest {
         // Verify page 2 items are appended while page 1 items remain
         assertEquals(2, mockRepo.receivedQueries.size)
         assertEquals(2, mockRepo.receivedQueries[1].page)
-        lazyColumn.performScrollToNode(hasText("Comedy Show 3"))
-        composeTestRule.onNodeWithText("Comedy Show 3").assertIsDisplayed()
+        lazyColumn.performScrollToNode(hasText("Comedy Show 5"))
+        composeTestRule.onNodeWithText("Comedy Show 5").assertIsDisplayed()
+
+        // Verify Item 7 (beyond the former top 6 threshold) renders as full EntertainmentCard
+        lazyColumn.performScrollToNode(hasText("Comedy Show 7"))
+        composeTestRule.onNodeWithText("Comedy Show 7").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Synopsis for Comedy Show 7").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Context match for Comedy Show 7").assertIsDisplayed()
 
         // 3. Scroll to and click "Load More Results" for page 3 (last page)
         lazyColumn.performScrollToNode(hasTestTag("load_more_button"))
@@ -142,11 +153,12 @@ class PaginationLoadMoreInstrumentationTest {
 
         composeTestRule.waitForIdle()
 
-        // Verify page 3 item is displayed
+        // Verify page 3 item is displayed with full EntertainmentCard
         assertEquals(3, mockRepo.receivedQueries.size)
         assertEquals(3, mockRepo.receivedQueries[2].page)
-        lazyColumn.performScrollToNode(hasText("Comedy Show 5"))
-        composeTestRule.onNodeWithText("Comedy Show 5").assertIsDisplayed()
+        lazyColumn.performScrollToNode(hasText("Comedy Show 9"))
+        composeTestRule.onNodeWithText("Comedy Show 9").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Synopsis for Comedy Show 9").assertIsDisplayed()
 
         // Verify "Load More Results" button disappears at the end of the results (hasMore = false)
         composeTestRule.onNodeWithTag("load_more_button").assertDoesNotExist()

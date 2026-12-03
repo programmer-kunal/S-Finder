@@ -174,7 +174,7 @@ export default {
       }
 
       try {
-        const result = await executeDiscoveryPipeline(body, env);
+        const result = await executeDiscoveryPipeline(body, env, fetch, ctx);
 
         const responsePayload = JSON.stringify(result);
         const response = new Response(responsePayload, {

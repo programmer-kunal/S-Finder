@@ -5,8 +5,8 @@
 [![UI Toolkit](https://img.shields.io/badge/UI-Jetpack%20Compose%20%28Material%203%29-4285F4.svg?style=flat&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Backend](https://img.shields.io/badge/Backend-Cloudflare%20Workers%20%2B%20D1%20SQLite%20FTS5-F38020.svg?style=flat&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![AI Engine](https://img.shields.io/badge/AI-Google%20Gemini%203.1%20Flash--Lite-8E75C2.svg?style=flat&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Catalog](https://img.shields.io/badge/Catalog-4%2C789%20Verified%20Titles%20(TVmaze%20%2B%20Wikidata)-0052CC.svg?style=flat)](https://www.tvmaze.com/)
-[![Status](https://img.shields.io/badge/Status-Release%20Candidate%20v1.0%20(AAB%20Verified)-success.svg?style=flat)]()
+[![Catalog](https://img.shields.io/badge/Catalog-D1%20(4%2C789%2B)%20%2B%20Live%20Web%20Federation-0052CC.svg?style=flat)](https://www.tvmaze.com/)
+[![Status](https://img.shields.io/badge/Status-Production%20v1.1%20(VersionCode%202)-success.svg?style=flat)]()
 [![Privacy](https://img.shields.io/badge/Privacy-Zero%20Account%20%7C%20No%20Tracking-2ea44f.svg?style=flat)](https://programmer-kunal.github.io/S-Finder/privacy/)
 
 **S Finder** is a native Android entertainment-discovery application engineered by **KAVTORS** to solve the universal dilemma of modern streaming: *"I remember the story, but I cannot remember the title."*
@@ -74,14 +74,15 @@ S Finder acts as a personal **Cinematic Concierge**:
 
 ## Current Production State & Verified Artifacts
 
-This repository represents the production-ready Release Candidate (RC) for Google Play Store closed testing.
+This repository represents the **v1.1 (VersionCode 2)** production release submitted to **Google Play Production** and verified across live Cloudflare edge federation and connected Android 16 hardware.
 
 | Component / Artifact | Active Production State | Verification Details |
 | :--- | :--- | :--- |
-| **Android Release AAB** | **`S-Finder-v1.aab`** | **SHA-256:** `ED018045A6AAA6DBEF6CADB93A8D29D645557EC69D317763A4970CF1442B51C5`<br>**Size:** 9,022,857 bytes (8.60 MB)<br>**VersionCode:** `1`, **VersionName:** `"1.0"`, **Package:** `com.kunal.sfinder`<br>**Signing:** Signed with production upload key (`sfinder-upload.jks`). |
-| **Cloudflare Worker** | **Active Version `b9325434`** | **Deployment ID:** `b9325434-c18b-46a4-8f85-8a623d7fc1fb`<br>**Cache Namespace:** `v5bw`<br>**Base URL:** `https://sfinder-backend.kunalbhai137.workers.dev` |
-| **Cloudflare D1 Database** | **`sfinder-catalog`** | **Database ID:** `8d61fbac-08ab-404c-a005-27eda4e574ed`<br>**Total Items:** Exactly 4,789 verified records (Movies + TV Series)<br>**Data Integrity:** `count_invalid_json = 0` (100% syntactically valid JSON arrays)<br>**Index:** Full FTS5 BM25 rowid-synchronized index. |
-| **Target Physical Device** | **Xiaomi POCO F6** | **Model:** `24069PC21I`, **Hardware:** `peridot`, **Android Version:** Android 16 (API 36)<br>**Screen:** $1220 \times 2712$ px (440 DPI OLED)<br>**Testing:** Passed on-device instrumentation and cold-boot smoke tests. |
+| **Android Production AAB** | **`S-Finder-v2.aab` (v1.1)** | **SHA-256:** `1A92FE39235CECB27C05BCE65D2338B52032EFEAADD9A6FBB815B9DF2F57EA33`<br>**Size:** 9,023,157 bytes (8.60 MB)<br>**VersionCode:** `2`, **VersionName:** `"1.1"`, **Package:** `com.kunal.sfinder`<br>**Status:** Signed with production upload key (`sfinder-upload.jks`) & submitted to Google Play Production. |
+| **Android Baseline AAB** | **`S-Finder-v1.aab` (v1.0)** | **SHA-256:** `ED018045A6AAA6DBEF6CADB93A8D29D645557EC69D317763A4970CF1442B51C5`<br>**Size:** 9,022,857 bytes (8.60 MB)<br>**VersionCode:** `1`, **VersionName:** `"1.0"` — Locked archival release baseline. |
+| **Cloudflare Worker** | **Active Version `a174a8c3`** | **Deployment ID:** `a174a8c3-7ac0-4dd2-8fa4-efa179daf4b8`<br>**Cache Namespace:** `v5bw`<br>**Base URL:** `https://sfinder-backend.kunalbhai137.workers.dev` |
+| **Cloudflare D1 Database** | **`sfinder-catalog`** | **Database ID:** `8d61fbac-08ab-404c-a005-27eda4e574ed`<br>**Baseline Items:** 4,789 verified records + automatic non-blocking `ctx.waitUntil` web caching<br>**Data Integrity:** `count_invalid_json = 0` (100% syntactically valid JSON arrays)<br>**Index:** Full FTS5 BM25 rowid-synchronized index. |
+| **Target Physical Devices** | **Xiaomi POCO F6 & Samsung Tab A9** | **Models:** `24069PC21I` (POCO F6) & `SM-X115` (Galaxy Tab A9), **OS:** Android 16 (API 36)<br>**Testing:** Passed on-device instrumentation, full-card UI, pagination, and multilingual live smoke tests. |
 | **Public Privacy Policy** | **GitHub Pages** | **URL:** [`https://programmer-kunal.github.io/S-Finder/privacy/`](https://programmer-kunal.github.io/S-Finder/privacy/)<br>**Source:** `main` branch, `/docs` directory. Mobile-responsive HTML5. |
 | **GitHub Repository** | **`S-Finder`** | **URL:** [`https://github.com/programmer-kunal/S-Finder`](https://github.com/programmer-kunal/S-Finder)<br>**Branch:** `main`, **Clean State:** Zero secrets, zero binaries committed. |
 
@@ -104,10 +105,12 @@ This repository represents the production-ready Release Candidate (RC) for Googl
 * **Edge Database**: Cloudflare D1 (Serverless distributed SQLite with native FTS5 extension)
 * **AI & Machine Learning**: Google Gemini API (`gemini-3.1-flash-lite`) via Google AI Studio API
 * **Catalog Ingestion & Ground Truth**:
+  * **Cloudflare D1 Custom Catalog**: Local FTS5-indexed catalog prioritizing custom additions (`CUSTOM`/`MANUAL`) and high-confidence hits (< 50ms).
+  * **Wikipedia MediaWiki & REST Summary API (`src/wikipedia.ts`)**: Real-time plot synopses, release years, and verified poster artwork for global movies and regional/Bollywood films.
   * **TVmaze REST API**: Live television metadata, episode scheduling, and high-resolution posters (CC BY-SA 4.0)
   * **Wikidata Knowledge Graph**: Structured feature-film metadata, release dates, and entities (CC0)
 * **HTTP & Edge Protection**: In-memory sliding-window rate limiter (15 requests/minute per client IP), standard CORS headers, secure header sanitization
-* **Backend Testing**: Node.js test runner with TypeScript execution (227 tests across 38 suites)
+* **Backend Testing**: Node.js test runner with TypeScript execution (**243 passing tests across 42 suites**)
 
 ### 3. Build & Tooling Systems
 * **Build System**: Gradle `9.3.1` with Kotlin DSL (`build.gradle.kts`) and Gradle Version Catalogs (`libs.versions.toml`)
@@ -145,24 +148,25 @@ This repository represents the production-ready Release Candidate (RC) for Googl
 │      ├── Typo Normalization: Levenshtein distance recovery (loopp -> loop)      │
 │      └── Media-Type Intent Classifier: Explicit movie vs. series enforcement    │
 │                                                                                 │
-│   3. Hybrid Execution Engine:                                                   │
-│      ├── Direct Title Match: Fast-path for exact known titles                   │
-│      └── Broad Catalog Discovery Engine:                                        │
-│          ├── SQLite FTS5 Query: BM25 weighted ranking (Title, Tropes, Plot)     │
-│          ├── Multi-criteria SQL Filter: Media type, primary genre, country      │
-│          └── Heuristic Boosters: Decade alignment, time-loop premise, romance   │
-│                                                                                 │
-│   4. AI Semantic Re-Ranking (Google Gemini 3.1 Flash-Lite):                     │
-│      ├── Contextual evaluation against narrative premise and character dynamics │
-│      └── Fallback: Deterministic offline FTS5 scoring if AI times out or limits │
+│   3. Hybrid D1-First + Multi-Source Web Federation (`src/pipeline.ts`):          │
+│      ├── Stage 1 (D1 First): FTS5 BM25 search + `isHighConfidenceD1Match()`     │
+│      ├── Stage 2 (Parallel Federation): `Promise.allSettled` across             │
+│      │   Google Gemini 3.1 + Wikipedia (`src/wikipedia.ts`) + TVmaze + Wikidata │
+│      ├── Cross-Lingual Relevance (`src/relevance.ts`): Hinglish & semantic      │
+│      │   keyword grounding (`THEME_TO_GENRE_MAP` + `candidate.searchKeywords`)    │
+│      ├── Smart Deduplication (`src/deduplicator.ts`): Title normalization &     │
+│      │   ±1-year matching preserving D1 priority & merging missing artwork      │
+│      ├── Unified Cumulative Pagination: Non-overlapping offset slicing across   │
+│      │   D1 + live federated results (`totalCount`, `hasMore`)                  │
+│      └── Non-Blocking Caching: `ctx.waitUntil` auto-caches new web items to D1  │
 └───────────────────┬─────────────────────────────────────────┬───────────────────┘
                     │                                         │
                     ▼                                         ▼
    ┌────────────────────────────────┐        ┌────────────────────────────────┐
-   │     Cloudflare D1 Database     │        │       TVmaze & Wikidata        │
-   │  - catalog_items (4,789 rows)  │        │  - Supplemental show metadata  │
-   │  - catalog_fts (FTS5 index)    │        │  - Verified poster image URLs  │
-   │  - Rowid-synchronized triggers │        │  - Fallback live resolution    │
+   │     Cloudflare D1 Database     │        │ Wikipedia, TVmaze & Wikidata   │
+   │  - catalog_items (4,789+ rows) │        │  - Real-time plot & posters    │
+   │  - catalog_fts (FTS5 index)    │        │  - Global & Bollywood movies   │
+   │  - Background auto-caching     │        │  - Grounded fallback search    │
    └────────────────────────────────┘        └────────────────────────────────┘
 ```
 
@@ -215,11 +219,14 @@ Detects decade references (e.g., *"90s sitcom"*, *"80s sci-fi"*):
 * **Time Loop / Reliving Past**: Rewards genuine speculative/sci-fi premises (*Being Erica*, *Tru Calling*, *Day Break*) with $+160.0$ and penalizes unrelated docudramas that use "relive" as a metaphor.
 * **Romance Guard**: Requires positive Romance genre evidence for romantic twist queries, preventing non-romance films (*The Hobbit*) from ranking #1 merely due to an incidental title keyword like *"Unexpected"*.
 
-### 9. Google Gemini AI Semantic Re-Ranking
-When enabled, candidate summaries and the user's raw prompt are submitted to `gemini-3.1-flash-lite` with strict JSON schema instructions:
-* Evaluates deep narrative fit, mood congruence, and character dynamics.
-* Assigns a 0–100 relevance score and generates a 1-sentence match explanation.
-* **Resilience**: If the AI model times out (16s limit) or reaches quota, the engine falls back seamlessly to the local D1 FTS5 BM25 score without dropping the request.
+### 9. Google Gemini AI + Hybrid Multi-Source Federation (`pipeline.ts`, `wikipedia.ts`, `deduplicator.ts`, `relevance.ts`)
+S Finder pairs local D1 speed with live internet breadth through a two-tier federated pipeline (`src/pipeline.ts`):
+* **High-Confidence D1 Classification (`discoveryEngine.ts`)**: `isHighConfidenceD1Match()` distinguishes curated custom items (`CUSTOM`/`MANUAL`), exact/prefix titles, and multi-token trope matches from weak single-keyword synopsis hits—ensuring descriptive queries never short-circuit on generic D1 matches.
+* **Parallel Real-Time Web Federation (`src/wikipedia.ts`, `tvmaze.ts`, `wikidata.ts`)**: When D1 needs supplementation, `executeDiscoveryPipeline` fans out concurrently across Google Gemini (`gemini-3.1-flash-lite`), Wikipedia MediaWiki search & REST Summary APIs (with strict `isEntertainmentPage` actor/discography filtering and 2,500ms `AbortController` timeouts), TVmaze, and Wikidata.
+* **Cross-Lingual Hinglish Grounding (`src/relevance.ts`)**: `THEME_TO_GENRE_MAP` maps colloquial Hindi/Hinglish intent (*dhamekdar*, *dhamakedar*, *masala*, *zabardast*, *romanchak*, *pyar*, *prem*, *ishq*, *bhoot*, *daravani*, *dosti*) to canonical genres, while `evaluateSemanticRelevance()` cross-checks Gemini's English `candidate.searchKeywords` against catalog genres so non-English queries pass grounding cleanly.
+* **Zero-Duplicate Merging (`src/deduplicator.ts`)**: `Deduplicator.mergeAndDeduplicate()` strips Wikipedia disambiguation suffixes (`(film)`, `(2021 film)`, `(TV series)`), normalizes titles, matches release years within a $\pm 1$-year tolerance, preserves D1 precedence, and enriches records with missing `posterUrl`, `rating`, and dynamic query-grounded `matchExplanation` text.
+* **Unified Cumulative Pagination & Background Auto-Caching**: D1 fetches cumulatively (`page * limit`) before deduplication and offset slicing (`startIndex = (page - 1) * limit`), preventing repeated items or double-offset gaps across pages while `ctx.waitUntil` asynchronously caches newly discovered external items into D1.
+* **Resilience**: If Gemini times out (16s limit) or reaches quota, the engine seamlessly merges D1 results with live Wikipedia, TVmaze, and Wikidata fallback searches.
 
 ---
 
@@ -427,6 +434,9 @@ The Android client is architected as a single-activity Compose application (`Mai
 
 ### 3. Core Android Components
 * **`SplashScreen`**: Features the uncropped square logo (`ContentScale.Fit`), app name (`S Finder`), tagline (`Discover What To Watch`), and brand credit (`From KAVTORS`).
+* **`HomeScreen` Unified Result List & Stable Pagination (`HomeScreen.kt`)**:
+  * **Unified Full-Size Cards**: Removed the former compact-row split (`take(6)` / `drop(6)`), rendering full-size `EntertainmentCard` components for **all** results (items 1 through 20+ and across all loaded pages).
+  * **Hoisted `LazyListState` & Stable Keys**: `resultsListState = rememberLazyListState()` is hoisted to `HomeScreen`, paired with explicit `LazyColumn` keys (`"results_header"`, `it.id`, `"load_more_footer"`, `"bottom_spacer"`). New Page 1 searches cleanly reset scroll to item `0`, while `"Load More Results"` appends pages in-place without jumping back to the top.
 * **`SearchInputBar`**: Clearable text field with instant submit, keyboard action handling, and filter badge counter.
 * **`CategoryTabs`**: Fluid horizontal pill selector switching between *All*, *Movies*, and *TV Series*.
 * **`FilterDialog`**: Modal bottom sheet allowing granular selection of primary genres and countries of origin.
@@ -446,28 +456,29 @@ The S Finder codebase maintains comprehensive automated test coverage across bot
 * `AiDiscoveryApiClientTest` (6 tests) — Request serialization, header validation, error parsing, timeout handling.
 * `AiCatalogRepositoryTest` (2 tests) — Repository mapping and domain flow emission.
 * `ContentTypeAndFilterTest` (20 tests) — Media-type parsing, display name mapping, filter boundaries.
-* `PaginationAndCompactListTest` (2 tests) — Pagination state calculation and compact list rendering.
+* `PaginationAndCompactListTest` (2 tests) — Multi-page state calculation and full `EntertainmentCard` data retention for items 7+ across pages.
 * `QueryPreservationUnitTest` (4 tests) — Preservation of raw query text through submission.
 * `ExampleUnitTest` (1 test) — Base unit sanity.
 
 ### 2. Android On-Device Instrumentation Tests (3/3 Passing)
-Verified on physical hardware (**Xiaomi POCO F6**, Android 16):
+Verified on physical hardware (**Xiaomi POCO F6** & **Samsung Galaxy Tab A9**, Android 16):
 ```bash
 ./gradlew connectedDebugAndroidTest
 ```
 * `SplashScreenInstrumentationTest` $\rightarrow$ **PASS** (1.748s) — Validates visual hierarchy, uncropped logo, app title, tagline, and brand credit.
 * `QueryPreservationInstrumentationTest` $\rightarrow$ **PASS** (2.642s) — Verifies un-truncated query submission without comma splitting.
-* `PaginationLoadMoreInstrumentationTest` $\rightarrow$ **PASS** (4.086s) — Verifies "Load More Results" appends new pages while retaining earlier results, and terminates when `hasMore = false`.
+* `PaginationLoadMoreInstrumentationTest` $\rightarrow$ **PASS** — Verifies "Load More Results" appends new pages in-place while retaining earlier results, renders full `EntertainmentCard` details beyond item #6, and terminates when `hasMore = false`.
 
-### 3. Backend Test Suites (227/227 Passing across 38 Suites)
+### 3. Backend Test Suites (243/243 Passing across 42 Suites)
 ```bash
 cd sfinder-backend && npm test
 ```
 * Benchmark determinism and parity tests.
 * Levenshtein typo tolerance and phonetic token matching.
-* Hindi/Hinglish query normalization and Devanagari character handling.
+* Hindi/Hinglish query normalization, Devanagari character handling, and cross-lingual `candidate.searchKeywords` grounding (`relevance.test.ts`).
 * Media-type intent enforcement and false-positive suppression.
 * Time-loop and romance trope precision benchmarks.
+* Wikipedia resolver & disambiguation filtering (`wikipedia.test.ts`), cross-source deduplication (`deduplicator.test.ts`), and multi-page federation pagination (`federation.test.ts`).
 * TVmaze and Wikidata live resolver latency and retry-with-backoff tests.
 * D1 FTS5 rowid synchronization and trigger integrity checks.
 
@@ -538,28 +549,31 @@ S-Finder/
 │   │   ├── 0002_fts_rowid_sync.sql
 │   │   └── 0003_explicit_integer_primary_key.sql
 │   ├── src/
-│   │   ├── index.ts                                # Worker entry point & route dispatcher
-│   │   ├── config.ts                               # Central configuration & timeouts
+│   │   ├── index.ts                                # Worker entry point, CORS & edge cache
+│   │   ├── config.ts                               # Central configuration, budgets & timeouts
 │   │   ├── types.ts                                # Backend TypeScript interfaces
-│   │   ├── pipeline.ts                             # Orchestration discovery pipeline
+│   │   ├── pipeline.ts                             # Hybrid D1-first + federated discovery & pagination
+│   │   ├── deduplicator.ts                         # Cross-source title/year deduplication & merging
+│   │   ├── wikipedia.ts                            # Wikipedia MediaWiki & REST summary resolver
 │   │   ├── gemini.ts                               # Google Gemini API integration
 │   │   ├── rateLimit.ts                            # In-memory sliding-window rate limiter
-│   │   ├── relevance.ts                            # Semantic relevance evaluator
+│   │   ├── relevance.ts                            # Cross-lingual & Hinglish semantic relevance evaluator
 │   │   ├── tvmaze.ts                               # TVmaze resolver & filter matcher
 │   │   ├── wikidata.ts                             # Wikidata SPARQL / API movie resolver
 │   │   └── catalog/                                # D1 Database search engine
 │   │       ├── catalogRepository.ts                # SQL queries, BM25 scoring & upserts
-│   │       ├── discoveryEngine.ts                  # Broad discovery engine
+│   │       ├── discoveryEngine.ts                  # High-confidence classification & dynamic explanations
 │   │       ├── language.ts                         # Multilingual & Hinglish normalization
 │   │       ├── levenshtein.ts                      # Typo tolerance & edit distance
 │   │       ├── tropes.ts                           # Trope extraction & FTS query building
 │   │       └── types.ts                            # Catalog types & DB adapters
-│   └── test/                                       # Backend unit & integration test suites
+│   └── test/                                       # Backend unit & integration test suites (243 tests)
 ├── keystore.properties.example                     # Template for release signing configuration
 ├── .gitignore                                      # Comprehensive security & build exclusions
 ├── build.gradle.kts                                # Root Gradle build script
 ├── settings.gradle.kts                             # Project module inclusion
-└── S-Finder-v1.aab                                 # Signed Release Candidate AAB (9.02 MB)
+├── S-Finder-v1.aab                                 # Local archival baseline AAB (gitignored)
+└── S-Finder-v2.aab                                 # Local Production v1.1 AAB (gitignored)
 ```
 
 ---
@@ -617,7 +631,7 @@ To protect release integrity and prevent credential leaks, the repository enforc
   * Generated build outputs (`build/`, `*.apk`, `*.aab`).
 * **Zero Secret Logging**: The backend logging layer sanitizes all outgoing logs and explicitly strips API tokens and authorization headers before outputting diagnostics.
 * **Release AAB Protection Rule**:
-  * The production bundle `S-Finder-v1.aab` (`SHA-256: ED018045A6AAA6DBEF6CADB93A8D29D645557EC69D317763A4970CF1442B51C5`) must **never** be overwritten, rebuilt, or regenerated without explicit user authorization.
+  * Production bundles `S-Finder-v2.aab` (`SHA-256: 1A92FE39235CECB27C05BCE65D2338B52032EFEAADD9A6FBB815B9DF2F57EA33`) and `S-Finder-v1.aab` (`SHA-256: ED018045A6AAA6DBEF6CADB93A8D29D645557EC69D317763A4970CF1442B51C5`) must remain local-only (gitignored) and **never** be overwritten, rebuilt, or regenerated without explicit user authorization.
 
 ---
 
@@ -654,11 +668,11 @@ When asking Gemini to generate prompts for your agent, instruct Gemini:
 "You are an expert Android & Cloudflare Architect. I am providing the master README.md for S Finder.
 Review the architecture, database schema, and existing endpoints.
 Generate a precise, step-by-step implementation prompt for an AI agent to execute [INSERT FEATURE NAME, e.g. 'Add Room DB local watchlist'].
-Ensure the prompt respects S Finder's Midnight Cinema theme tokens, maintains zero-login privacy, does NOT touch S-Finder-v1.aab, and includes unit tests."
+Ensure the prompt respects S Finder's Midnight Cinema theme tokens, maintains zero-login privacy, does NOT touch S-Finder-v2.aab or S-Finder-v1.aab, and includes unit tests."
 ```
 
 ### Contextual Invariants for Any Generated Task
-1. **Never Touch the Release AAB**: Always remind the agent that `S-Finder-v1.aab` is locked and must not be rebuilt or overwritten without explicit user authorization.
+1. **Never Touch the Release AABs**: Always remind the agent that `S-Finder-v2.aab` and `S-Finder-v1.aab` are locked and must not be rebuilt or overwritten without explicit user authorization.
 2. **Preserve Midnight Cinema Design Tokens**: Keep the dark obsidian `#0B0B0D`, champagne gold `#D4AF65`, and velvet burgundy `#78303C` aesthetic.
 3. **Respect D1 SQLite Trigger Synchronization**: Any catalog schema changes must preserve rowid synchronization with `catalog_fts` via `AFTER INSERT`, `AFTER UPDATE`, and `AFTER DELETE` triggers.
 4. **Preserve Fallback Reliability**: All client and backend features must function smoothly even if the Gemini AI API experiences downtime or rate limits.

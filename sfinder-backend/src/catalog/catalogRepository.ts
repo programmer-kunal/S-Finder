@@ -213,7 +213,7 @@ export class CatalogRepository {
    */
   async search(params: CatalogSearchParams): Promise<CatalogSearchResult> {
     const page = Math.max(1, params.page ?? 1);
-    const limit = Math.min(100, Math.max(1, params.limit ?? 20));
+    const limit = Math.min(500, Math.max(1, params.limit ?? 20));
     const offset = (page - 1) * limit;
 
     const trimmedQuery = params.query.trim();

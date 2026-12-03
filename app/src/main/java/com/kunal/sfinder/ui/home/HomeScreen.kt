@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -115,6 +117,7 @@ fun HomeScreen(
     var selectedCountry by remember { mutableStateOf(initialCountry) }
     var showFilterDialog by remember { mutableStateOf(false) }
     var resultState by remember { mutableStateOf<SearchResultState>(SearchResultState.Idle) }
+    val resultsListState = rememberLazyListState()
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showStatusDialog by remember { mutableStateOf(false) }
     var statusDialogInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -242,6 +245,9 @@ fun HomeScreen(
                                         hasMore = discoveryResult.hasMore,
                                         isLoadingMore = false
                                     )
+                                    coroutineScope.launch {
+                                        resultsListState.scrollToItem(0)
+                                    }
                                 } else {
                                     val emptyTips = if (discoveryResult.fallbackUsed) {
                                         listOf(
@@ -417,6 +423,16 @@ fun HomeScreen(
             ) {
                 AnimatedContent(
                     targetState = resultState,
+                    contentKey = { state ->
+                        when (state) {
+                            is SearchResultState.Idle -> 0
+                            is SearchResultState.Loading -> 1
+                            is SearchResultState.Unsupported -> 2
+                            is SearchResultState.Success -> 3
+                            is SearchResultState.Empty -> 4
+                            is SearchResultState.Error -> 5
+                        }
+                    },
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
                     label = "search_results_transition"
                 ) { state ->
@@ -473,6 +489,7 @@ fun HomeScreen(
                                 totalCount = state.totalCount,
                                 hasMore = state.hasMore,
                                 isLoadingMore = state.isLoadingMore,
+                                listState = resultsListState,
                                 onLoadMore = {
                                     if (!state.isLoadingMore && state.hasMore) {
                                         executeSearch(
@@ -772,17 +789,19 @@ private fun SearchResultsList(
     totalCount: Int = items.size,
     hasMore: Boolean = false,
     isLoadingMore: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
     onLoadMore: () -> Unit = {},
     onCloseResults: () -> Unit = {},
     onPrivacyClick: () -> Unit = {}
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("results_lazy_column"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "results_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -840,7 +859,7 @@ private fun SearchResultsList(
         }
 
         if (items.isEmpty()) {
-            item {
+            item(key = "empty_results_message") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -854,29 +873,17 @@ private fun SearchResultsList(
                 }
             }
         } else {
-            // First 6 items: Prominent Hero Cards (EntertainmentCard)
-            val heroItems = items.take(6)
+            // Render full EntertainmentCard for all discovery results
             items(
-                items = heroItems,
+                items = items,
                 key = { it.id }
             ) { item ->
                 EntertainmentCard(item = item)
             }
 
-            // Items 7+: Compact Result Rows (CompactResultRow)
-            if (items.size > 6) {
-                val compactItems = items.drop(6)
-                items(
-                    items = compactItems,
-                    key = { it.id }
-                ) { item ->
-                    CompactResultRow(item = item)
-                }
-            }
-
             // Load More button when additional pages exist in catalog
             if (hasMore) {
-                item {
+                item(key = "load_more_footer") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -927,16 +934,18 @@ private fun SearchResultsList(
             }
         }
 
-        item {
+        item(key = "bottom_spacer") {
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
 
 /**
- * Compact result row for broad discovery lists (items 7+).
- * Midnight Cinema styling: CinemaSurfaceElevated, ChampagneGold highlights, clean typography.
+ * Compact result row for broad discovery lists.
+ * Preserved for backwards compatibility.
+ * S Finder now renders full EntertainmentCard for all search results.
  */
+@Deprecated("S Finder renders full EntertainmentCard for all search results")
 @Composable
 fun CompactResultRow(
     item: EntertainmentItem,

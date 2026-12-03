@@ -92,7 +92,21 @@ const THEME_TO_GENRE_MAP: Record<string, string[]> = {
   "military": ["war", "action", "drama"],
   "king": ["drama", "history", "fantasy"],
   "queen": ["drama", "history", "fantasy"],
-  "royal": ["drama", "history", "romance"]
+  "royal": ["drama", "history", "romance"],
+
+  // Colloquial Hindi & Hinglish thematic mappings
+  "dhamekdar": ["action", "thriller", "adventure"],
+  "dhamakedar": ["action", "thriller", "adventure"],
+  "dhamaka": ["action", "thriller"],
+  "masala": ["action", "comedy", "drama", "romance"],
+  "zabardast": ["action", "thriller", "drama"],
+  "romanchak": ["thriller", "adventure", "mystery"],
+  "pyar": ["romance", "drama"],
+  "prem": ["romance", "drama"],
+  "ishq": ["romance", "drama"],
+  "bhoot": ["horror", "thriller"],
+  "daravani": ["horror", "thriller"],
+  "dosti": ["drama", "comedy"]
 };
 
 /**
@@ -288,10 +302,22 @@ export function evaluateSemanticRelevance(
     score += 7;
   }
 
+  // Check candidate search keywords against catalog genres for cross-lingual grounding
+  let candidateKeywordPass = false;
+  if (Array.isArray(candidate.searchKeywords) && candidate.searchKeywords.length > 0) {
+    const candidateKeywordsLower = candidate.searchKeywords.map(k => k.toLowerCase());
+    candidateKeywordPass = itemGenresLower.some(g => candidateKeywordsLower.includes(g));
+    if (candidateKeywordPass && genreScore < 15) {
+      genreScore += 10;
+      score += 10;
+    }
+  }
+
   // Grounding requirement: to be accepted, a candidate MUST have supporting catalog evidence
-  // (a title match, or at least one matching genre or synopsis concept in the verified catalog record).
+  // (a title match, or at least one matching genre or synopsis concept in the verified catalog record,
+  // or verified cross-lingual candidate keyword alignment).
   // An AI explanation or model confidence alone cannot give relevance to an unevidenced record.
-  const hasCatalogGrounding = titleMatch || (genreScore > 0 || synopsisScore > 0);
+  const hasCatalogGrounding = titleMatch || (genreScore > 0 || synopsisScore > 0 || candidateKeywordPass);
   
   if (!hasCatalogGrounding) {
     score = 0;

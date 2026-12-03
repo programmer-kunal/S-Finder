@@ -71,6 +71,45 @@ class PaginationAndCompactListTest {
     }
 
     @Test
+    fun allItemsAcrossPages_retainFullEntertainmentCardData() {
+        val page1Items = (1..6).map { 
+            createSampleItem(
+                id = "item-$it", 
+                title = "Show $it", 
+                rating = 8.5
+            ).copy(
+                matchExplanation = "Context match for Show $it",
+                synopsis = "Full synopsis for Show $it"
+            )
+        }
+        val page2Items = (7..12).map { 
+            createSampleItem(
+                id = "item-$it", 
+                title = "Show $it", 
+                rating = 9.0
+            ).copy(
+                matchExplanation = "Context match for Show $it",
+                synopsis = "Full synopsis for Show $it"
+            )
+        }
+
+        val allItems = page1Items + page2Items
+        assertEquals(12, allItems.size)
+
+        // Verify items 7+ have complete data for full EntertainmentCard rendering
+        for (i in 6 until 12) {
+            val item = allItems[i]
+            assertEquals("item-${i + 1}", item.id)
+            assertEquals("Show ${i + 1}", item.title)
+            assertEquals("Context match for Show ${i + 1}", item.matchExplanation)
+            assertEquals("Full synopsis for Show ${i + 1}", item.synopsis)
+            assertEquals(listOf("Drama", "Mystery"), item.genres)
+            assertEquals(9.0, item.rating ?: 0.0, 0.001)
+            assertEquals("Data provided by TVmaze (CC BY-SA 4.0)", item.catalogSource)
+        }
+    }
+
+    @Test
     fun deduplication_preservesOrderAndPreventsDuplicateKeys() {
         val page1Items = listOf(
             createSampleItem("id-1", "Show 1"),

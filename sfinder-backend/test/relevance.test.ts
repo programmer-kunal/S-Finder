@@ -288,4 +288,32 @@ describe("Phase 5Q Semantic Relevance and Regression Tests", () => {
       assert.strictEqual(response.items.length, 0);
     });
   });
+
+  describe("Hinglish & Cross-Lingual Relevance Grounding", () => {
+    it("correctly grounds and scores Hinglish action queries like 'muje ek dhamekdar movie chahiye'", () => {
+      const query = "muje ek dhamekdar movie chahiye";
+      const candidate = {
+        canonicalTitle: "Uri: The Surgical Strike",
+        expectedMediaType: "MOVIE" as const,
+        confidenceScore: 0.9,
+        matchReason: "High-octane military action thriller matching your request.",
+        searchKeywords: ["action", "thriller", "war", "blockbuster"]
+      };
+
+      const item: VerifiedEntertainmentItem = {
+        id: "wiki-uri-1",
+        title: "Uri: The Surgical Strike",
+        mediaType: "MOVIE" as const,
+        synopsis: "A military operation by the Indian army following terrorist attacks.",
+        genres: ["Action", "Drama", "War"],
+        catalogSource: "Data provided by Wikidata (CC0)"
+      };
+
+      const result = evaluateSemanticRelevance(query, candidate, item);
+
+      assert.ok(result.score > 20, `Score was ${result.score}, expected > 20`);
+      assert.strictEqual(result.isAccepted, true);
+      assert.ok(result.matchedGenres.length > 0 || result.matchedConcepts.length > 0);
+    });
+  });
 });

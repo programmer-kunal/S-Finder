@@ -1,9 +1,22 @@
 import { getResolvedConfig } from "./config";
 import { BroadDiscoveryEngine } from "./catalog/discoveryEngine";
+import { CatalogRepository } from "./catalog/catalogRepository";
+import { CatalogItem } from "./catalog/types";
 import { GeminiDiagnosticInfo, GeminiError, GeminiQuotaExceededError, GeminiTimeoutError, requestGeminiCandidates } from "./gemini";
 import { evaluateSemanticRelevance } from "./relevance";
 import { matchesCountryFilter, matchesGenreFilter, TvMazeResolver } from "./tvmaze";
-import { Candidate, CandidateRejection, DiagnosticStage, DiscoverRequest, DiscoverResponse, Env, PipelineDiagnostic, SearchMode, VerifiedEntertainmentItem } from "./types";
+import {
+  Candidate,
+  CandidateRejection,
+  DiagnosticStage,
+  DiscoverRequest,
+  DiscoverResponse,
+  Env,
+  ExecutionContext,
+  PipelineDiagnostic,
+  SearchMode,
+  VerifiedEntertainmentItem
+} from "./types";
 import {
   extractWikidataCountries,
   extractWikidataCountry,
@@ -14,6 +27,8 @@ import {
   matchesMovieGenreFilter,
   WikidataResolver
 } from "./wikidata";
+import { WikipediaResolver } from "./wikipedia";
+import { Deduplicator } from "./deduplicator";
 
 const COMMON_GENRES = new Set([
   "action", "comedy", "drama", "thriller", "romance", "horror",
@@ -32,6 +47,58 @@ const NARRATIVE_OR_MOOD_PREFIXES = [
   "series about",
   "movie about"
 ];
+
+/**
+ * Maps a verified external entertainment item into a CatalogItem for non-blocking D1 background caching.
+ */
+export function mapVerifiedItemToCatalogItem(item: VerifiedEntertainmentItem): CatalogItem {
+  const normTitle = (item.title || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let provider: "TVMAZE" | "WIKIDATA" | "WIKIPEDIA" | "CUSTOM" = "WIKIPEDIA";
+  let providerId = item.id;
+  if (item.id.startsWith("tvmaze-")) {
+    provider = "TVMAZE";
+    providerId = item.id.replace("tvmaze-", "");
+  } else if (item.id.startsWith("wikidata-")) {
+    provider = "WIKIDATA";
+    providerId = item.id.replace("wikidata-", "");
+  } else if (item.id.startsWith("wikipedia-")) {
+    provider = "WIKIPEDIA";
+    providerId = item.id.replace("wikipedia-", "");
+  }
+
+  const mediaType = item.mediaType === "MOVIE" ? "MOVIE" : "SERIES";
+
+  return {
+    id: item.id,
+    provider,
+    providerId,
+    mediaType,
+    title: item.title,
+    originalTitle: item.originalTitle ?? null,
+    normalizedTitle: normTitle,
+    releaseYear: item.releaseYear ?? null,
+    genres: item.genres || [],
+    primaryGenre: item.genres?.[0] ?? null,
+    countries: item.countriesOfOrigin || (item.countryOfOrigin ? [item.countryOfOrigin] : []),
+    primaryCountry: item.countryOfOrigin ?? null,
+    synopsis: item.synopsis ?? null,
+    rating: item.rating ?? null,
+    voteCount: null,
+    popularityScore: null,
+    posterUrl: item.posterUrl ?? null,
+    catalogSource: item.catalogSource,
+    tropeTags: null,
+    providerUpdatedAt: null,
+    indexedAt: Date.now()
+  };
+}
 
 /**
  * Evaluates whether a search query is suitable for direct catalog title search.
@@ -72,14 +139,15 @@ function logDiscoveryDiagnostic(diag: PipelineDiagnostic) {
     ? ` httpStatus=${diag.geminiHttpStatus}${diag.geminiErrorStatus ? ` errorStatus=${diag.geminiErrorStatus}` : ""}${diag.geminiErrorCode ? ` errorCode=${diag.geminiErrorCode}` : ""}${diag.geminiErrorMessage ? ` errorMsg="${diag.geminiErrorMessage}"` : ""}`
     : "";
   console.log(
-    `[DiscoveryDiagnostic] stage=${diag.stage} model=${diag.configuredModel || "unknown"} mode=${diag.finalMode} geminiTimedOut=${diag.stage === "GEMINI_TIMEOUT"} elapsedMs=${diag.totalElapsedMs} geminiMs=${diag.geminiDurationMs ?? 0} tvmazeMs=${diag.tvmazeDurationMs ?? 0} wikidataMs=${diag.wikidataDurationMs ?? 0} relevanceMs=${diag.relevanceDurationMs ?? 0} fallbackUsed=${diag.fallbackUsed} resolvedCount=${diag.catalogRecordsReturned} rejections=${diag.candidateRejections.length}${retryDetails}${errDetails}`
+    `[DiscoveryDiagnostic] stage=${diag.stage} model=${diag.configuredModel || "unknown"} mode=${diag.finalMode} geminiTimedOut=${diag.stage === "GEMINI_TIMEOUT"} elapsedMs=${diag.totalElapsedMs} geminiMs=${diag.geminiDurationMs ?? 0} tvmazeMs=${diag.tvmazeDurationMs ?? 0} wikidataMs=${diag.wikidataDurationMs ?? 0} wikipediaMs=${diag.wikipediaDurationMs ?? 0} relevanceMs=${diag.relevanceDurationMs ?? 0} fallbackUsed=${diag.fallbackUsed} resolvedCount=${diag.catalogRecordsReturned} rejections=${diag.candidateRejections.length}${retryDetails}${errDetails}`
   );
 }
 
 export async function executeDiscoveryPipeline(
   request: DiscoverRequest,
   env: Env,
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
+  ctx?: ExecutionContext
 ): Promise<DiscoverResponse> {
   const startTime = Date.now();
   const config = getResolvedConfig(env);
@@ -115,14 +183,46 @@ export async function executeDiscoveryPipeline(
   const contentType = (rawContentType === "MOVIES" ? "MOVIE" : rawContentType) as "ALL" | "MOVIE" | "SERIES";
   const category = request.category || "ALL";
   const isSingleWordGenre = COMMON_GENRES.has(trimmedQuery.toLowerCase());
+  const isDirectQuery = isDirectCatalogQuery(trimmedQuery);
+  const requestedLimit = Math.min(100, Math.max(1, request.limit ?? 20));
+  const requestedPage = Math.max(1, request.page ?? 1);
 
-  // 1b. Check Searchable Catalog D1 Index (if provisioned and populated)
+  // 1b. Stage 1: D1 Custom Catalog First Evaluation
+  let d1HighConfidenceItems: VerifiedEntertainmentItem[] = [];
+  let d1TotalCount = 0;
+  let d1HasMore = false;
+  let d1FallbackItems: VerifiedEntertainmentItem[] = [];
+
   if (env.DB) {
     try {
       const broadEngine = new BroadDiscoveryEngine(env.DB);
-      const d1Result = await broadEngine.discover(request);
-      if (d1Result.resolvedCount > 0) {
-        return d1Result;
+      const cumulativeLimit = Math.min(500, requestedPage * requestedLimit);
+      const d1Result = await broadEngine.discover({
+        ...request,
+        page: 1,
+        limit: cumulativeLimit
+      });
+      d1TotalCount = d1Result.totalCount || 0;
+      d1HasMore = d1Result.hasMore || false;
+      d1FallbackItems = d1Result.items || [];
+
+      if (d1Result.highConfidenceItems && d1Result.highConfidenceItems.length > 0) {
+        d1HighConfidenceItems = d1Result.highConfidenceItems;
+      }
+
+      // If user did a direct title query and D1 has enough high-confidence exact matches, return immediately (< 50ms)
+      if (isDirectQuery && d1HighConfidenceItems.length >= cumulativeLimit) {
+        const startIndex = (requestedPage - 1) * requestedLimit;
+        const pagedD1 = d1HighConfidenceItems.slice(startIndex, startIndex + requestedLimit);
+        const hasMore = (startIndex + requestedLimit < d1HighConfidenceItems.length) || (d1TotalCount > startIndex + requestedLimit);
+        return {
+          ...d1Result,
+          page: requestedPage,
+          limit: requestedLimit,
+          resolvedCount: pagedD1.length,
+          hasMore,
+          items: pagedD1
+        };
       }
     } catch {
       // Graceful fallback to live catalog resolution on D1 unavailability or missing tables
@@ -147,6 +247,14 @@ export async function executeDiscoveryPipeline(
     fetchFn
   );
 
+  const wikipediaResolver = new WikipediaResolver(
+    config.wikipediaBaseUrl,
+    config.wikipediaTimeoutMs,
+    config.maxWikipediaCalls,
+    config.wikipediaAttribution,
+    fetchFn
+  );
+
   let verifiedItems: VerifiedEntertainmentItem[] = [];
   let geminiFailed = false;
   let geminiTimedOut = false;
@@ -155,6 +263,7 @@ export async function executeDiscoveryPipeline(
   let geminiDiagInfo: GeminiDiagnosticInfo | undefined;
   let tvmazeDurationMs: number | undefined;
   let wikidataDurationMs: number | undefined;
+  let wikipediaDurationMs: number | undefined;
   let relevanceDurationMs: number | undefined;
   const candidateRejections: CandidateRejection[] = [];
 
@@ -169,6 +278,7 @@ export async function executeDiscoveryPipeline(
       geminiDurationMs: geminiDiagInfo?.durationMs,
       tvmazeDurationMs,
       wikidataDurationMs,
+      wikipediaDurationMs,
       relevanceDurationMs,
       geminiHttpStatus: geminiDiagInfo?.httpStatus,
       geminiErrorCode: geminiDiagInfo?.errorCode,
@@ -182,12 +292,27 @@ export async function executeDiscoveryPipeline(
       retrySucceeded: geminiDiagInfo?.retrySucceeded,
       tvmazeCallsUsed: tvmazeResolver.getCallCount(),
       wikidataCallsUsed: wikidataResolver.getCallCount(),
+      wikipediaCallsUsed: wikipediaResolver.getCallCount(),
       catalogRecordsReturned,
       candidateRejections,
       finalMode,
       fallbackUsed,
       totalElapsedMs: Date.now() - startTime
     };
+  }
+
+  // Helper for background caching
+  function triggerBackgroundCaching(itemsToCache: VerifiedEntertainmentItem[]) {
+    if (ctx && typeof ctx.waitUntil === "function" && env.DB && itemsToCache.length > 0) {
+      try {
+        const repo = new CatalogRepository(env.DB);
+        const externalOnly = itemsToCache.filter(it => !it.id.startsWith("tvmaze-") || it.catalogSource.includes("Wikipedia") || it.catalogSource.includes("Wikidata"));
+        if (externalOnly.length > 0) {
+          const catalogItems = externalOnly.map(mapVerifiedItemToCatalogItem);
+          ctx.waitUntil(repo.insertBatch(catalogItems).catch(() => {}));
+        }
+      } catch {}
+    }
   }
 
   // 3. Attempt AI-Assisted Context Discovery if Gemini API key exists
@@ -217,7 +342,7 @@ export async function executeDiscoveryPipeline(
       } else if (candidates.length === 0) {
         diagnosticStage = "GEMINI_ZERO_CANDIDATES";
       } else {
-        // Deduplicate candidates by normalized title to prevent duplicate adaptations or repeat titles from consuming budget
+        // Deduplicate candidates by normalized title
         const seenCandidateTitles = new Set<string>();
         const uniqueCandidates: Candidate[] = [];
         for (const c of candidates) {
@@ -228,7 +353,7 @@ export async function executeDiscoveryPipeline(
           }
         }
 
-        // Bound candidate resolution budget to leave at least 1 call for potential keyword fallback
+        // Bound candidate resolution budget
         const candidateBudget = Math.min(
           config.maxCandidates,
           Math.max(1, config.maxTvMazeCalls - 1)
@@ -254,7 +379,8 @@ export async function executeDiscoveryPipeline(
         }
 
         try {
-          const [tvmazeResolved, wikidataResolved] = await Promise.all([
+          // Parallel federation across TVmaze, Wikidata, and Wikipedia using Promise.allSettled
+          const [tvmazeResult, wikidataResult, wikipediaResult] = await Promise.allSettled([
             tvmazeCandidates.length > 0
               ? (async () => {
                   const start = Date.now();
@@ -278,10 +404,33 @@ export async function executeDiscoveryPipeline(
                   wikidataDurationMs = Date.now() - start;
                   return items;
                 })()
-              : Promise.resolve([])
+              : Promise.resolve([]),
+            (async () => {
+              const start = Date.now();
+              const wikiItems: VerifiedEntertainmentItem[] = [];
+              // Query Wikipedia for candidate titles (especially movies or global/Indian titles)
+              for (const c of candidatesToResolve.slice(0, 3)) {
+                try {
+                  const item = await wikipediaResolver.resolveCandidate(c, c.matchReason);
+                  if (item) {
+                    wikiItems.push(item);
+                  }
+                } catch {}
+              }
+              wikipediaDurationMs = Date.now() - start;
+              return wikiItems;
+            })()
           ]);
 
-          const resolvedItems = [...tvmazeResolved, ...wikidataResolved];
+          if (tvmazeResult.status === "rejected" || wikidataResult.status === "rejected") {
+            diagnosticStage = "CATALOG_RESOLUTION_ERROR";
+          }
+
+          const tvmazeResolved = tvmazeResult.status === "fulfilled" ? tvmazeResult.value : [];
+          const wikidataResolved = wikidataResult.status === "fulfilled" ? wikidataResult.value : [];
+          const wikipediaResolved = wikipediaResult.status === "fulfilled" ? wikipediaResult.value : [];
+
+          const liveResolvedItems = [...tvmazeResolved, ...wikidataResolved, ...wikipediaResolved];
 
           const relevanceStartTime = Date.now();
           const candidateMap = new Map<string, Candidate>();
@@ -289,8 +438,8 @@ export async function executeDiscoveryPipeline(
             candidateMap.set(c.canonicalTitle.toLowerCase(), c);
           }
 
-          const acceptedItems: VerifiedEntertainmentItem[] = [];
-          for (const item of resolvedItems) {
+          const acceptedLiveItems: VerifiedEntertainmentItem[] = [];
+          for (const item of liveResolvedItems) {
             const candidate = candidateMap.get(item.title.toLowerCase()) || 
               candidatesToResolve.find(c => item.title.toLowerCase().includes(c.canonicalTitle.toLowerCase())) || {
                 canonicalTitle: item.title,
@@ -302,7 +451,7 @@ export async function executeDiscoveryPipeline(
             item.relevanceScore = relevance.score;
 
             if (relevance.isAccepted) {
-              acceptedItems.push(item);
+              acceptedLiveItems.push(item);
             } else {
               candidateRejections.push({
                 candidateTitle: item.title,
@@ -312,20 +461,28 @@ export async function executeDiscoveryPipeline(
             }
           }
 
-          // Rank accepted items: prioritize substantially higher relevance scores
-          // (difference >= 15 pts), otherwise preserve Gemini candidate ranking
-          acceptedItems.sort((a, b) => {
+          // Rank accepted items by relevance
+          acceptedLiveItems.sort((a, b) => {
             const scoreDiff = (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0);
             if (Math.abs(scoreDiff) >= 15) {
               return scoreDiff;
             }
             return 0;
           });
-          verifiedItems = acceptedItems;
+
+          // Merge D1 High-Confidence items (prioritized first) with live federated discoveries and D1 broad catalog matches
+          const combinedItems = Deduplicator.mergeAndDeduplicate([
+            ...d1HighConfidenceItems,
+            ...acceptedLiveItems,
+            ...d1FallbackItems
+          ]);
+
+          verifiedItems = combinedItems;
           relevanceDurationMs = Date.now() - relevanceStartTime;
 
           if (verifiedItems.length > 0) {
             diagnosticStage = "AI_ENHANCED_SUCCESS";
+            triggerBackgroundCaching(acceptedLiveItems);
           } else if (candidateRejections.length > 0 && candidateRejections.every(r => r.reason === "LOOKUP_ERROR")) {
             diagnosticStage = "CATALOG_RESOLUTION_ERROR";
           } else {
@@ -349,53 +506,54 @@ export async function executeDiscoveryPipeline(
         const isLocationError =
           (errorStatus === "FAILED_PRECONDITION" || httpStatus === 400) &&
           typeof errorMsg === "string" &&
-          /user location is not supported/i.test(errorMsg);
+          (errorMsg.includes("User location is not supported") || errorMsg.includes("location is not supported"));
 
         if (isLocationError) {
           diagnosticStage = "GEMINI_LOCATION_UNSUPPORTED";
-          failureReason = "Gemini API unavailable: user location not supported.";
-        } else if (httpStatus === 429 || errorStatus === "RESOURCE_EXHAUSTED" || error instanceof GeminiQuotaExceededError) {
-          diagnosticStage = "GEMINI_QUOTA_EXCEEDED";
-          failureReason = "Gemini quota or rate limit reached.";
-        } else if (httpStatus === 400 || errorStatus === "INVALID_ARGUMENT") {
-          diagnosticStage = "GEMINI_INVALID_ARGUMENT";
-          failureReason = "Gemini upstream invalid argument error.";
-        } else if (httpStatus === 403 || errorStatus === "PERMISSION_DENIED") {
-          diagnosticStage = "GEMINI_PERMISSION_DENIED";
-          failureReason = "Gemini upstream permission denied.";
+          failureReason = "Gemini user location unsupported.";
         } else if (httpStatus === 404 || errorStatus === "NOT_FOUND") {
           diagnosticStage = "GEMINI_MODEL_NOT_FOUND";
-          failureReason = "Gemini model or endpoint not found.";
+          failureReason = "Gemini model not found.";
+        } else if (httpStatus === 403 || errorStatus === "PERMISSION_DENIED") {
+          diagnosticStage = "GEMINI_PERMISSION_DENIED";
+          failureReason = "Gemini permission denied.";
+        } else if (httpStatus === 429 || errorStatus === "RESOURCE_EXHAUSTED" || error instanceof GeminiQuotaExceededError) {
+          diagnosticStage = "GEMINI_QUOTA_EXCEEDED";
+          failureReason = "Gemini quota exceeded.";
+        } else if (httpStatus === 400 || errorStatus === "INVALID_ARGUMENT") {
+          diagnosticStage = "GEMINI_INVALID_ARGUMENT";
+          failureReason = "Gemini invalid argument.";
         } else if (httpStatus === 503 || errorStatus === "UNAVAILABLE") {
           diagnosticStage = "GEMINI_UPSTREAM_UNAVAILABLE";
-          failureReason = "Gemini service temporarily unavailable.";
+          failureReason = "Gemini upstream 503 unavailable.";
         } else {
           diagnosticStage = "GEMINI_UPSTREAM_ERROR";
-          failureReason = error?.message || "AI discovery request failed.";
+          failureReason = "Gemini request failed.";
         }
       }
     }
-  } else {
-    geminiFailed = true;
-    failureReason = "AI service not configured.";
   }
 
-  // 4. Return AI-Enhanced Results if candidates were successfully resolved
-  if (!geminiFailed && verifiedItems.length > 0) {
-    const formatLabel = contentType === "MOVIE" ? "movies" : contentType === "SERIES" ? "TV series" : "titles";
-    const genreNotice = isSingleWordGenre 
-      ? ` Note: Single-word genre queries return representative ${formatLabel} from catalog resolution, not an exhaustive genre index.`
-      : "";
-
+  // 4. Return AI-enhanced results if candidates were resolved
+  if (verifiedItems.length > 0) {
     const diag = buildDiagnostic("AI_ENHANCED", false, verifiedItems.length);
     logDiscoveryDiagnostic(diag);
+
+    const totalCount = Math.max(verifiedItems.length, d1TotalCount);
+    const startIndex = (requestedPage - 1) * requestedLimit;
+    const paginatedItems = verifiedItems.slice(startIndex, startIndex + requestedLimit);
+    const hasMore = (startIndex + requestedLimit < verifiedItems.length) || (d1TotalCount > startIndex + requestedLimit);
 
     const response: DiscoverResponse = {
       mode: "AI_ENHANCED",
       query: trimmedQuery,
-      resolvedCount: verifiedItems.length,
-      items: verifiedItems,
-      disclaimer: `Verified catalog records matched to your description. AI match notes are generated context.${genreNotice}`,
+      resolvedCount: paginatedItems.length,
+      totalCount,
+      page: requestedPage,
+      limit: requestedLimit,
+      hasMore,
+      items: paginatedItems,
+      disclaimer: "Verified entertainment recommendations matching your discovery query.",
       fallbackUsed: false,
       diagnostic: diag
     };
@@ -403,13 +561,13 @@ export async function executeDiscoveryPipeline(
     return response;
   }
 
-  // 5. Fallback: Direct Keyword Catalog Search
+  // 5. Fallback: Direct Multi-Source Federated Catalog Search
   // If AI was unavailable, quota exceeded, timed out, or resolved 0 candidates:
-  const isDirectQuery = isDirectCatalogQuery(trimmedQuery);
-
-  if (isDirectQuery) {
+  if (isDirectQuery || d1FallbackItems.length > 0) {
     try {
       const fallbackItems: VerifiedEntertainmentItem[] = [];
+      let tvmazeError: any = null;
+      let wikidataError: any = null;
 
       // A. Movie Fallback via Wikidata (when contentType is MOVIE)
       if (contentType === "MOVIE") {
@@ -443,37 +601,84 @@ export async function executeDiscoveryPipeline(
               if (fallbackItems.length >= config.maxCandidates) break;
             }
           }
-        } catch {
-          // Ignore isolated movie fallback errors
+        } catch (err) {
+          wikidataError = err;
         }
       } else {
         // B. TV Series Fallback via TVMaze (when contentType is SERIES or ALL)
         if (tvmazeResolver.getCallCount() < config.maxTvMazeCalls) {
-          const fbStartTime = Date.now();
-          const fallbackResults = await tvmazeResolver.searchShows(trimmedQuery);
-          tvmazeDurationMs = (tvmazeDurationMs ?? 0) + (Date.now() - fbStartTime);
+          try {
+            const fbStartTime = Date.now();
+            const fallbackResults = await tvmazeResolver.searchShows(trimmedQuery);
+            tvmazeDurationMs = (tvmazeDurationMs ?? 0) + (Date.now() - fbStartTime);
 
-          const seenIds = new Set<number>();
-          for (const res of fallbackResults) {
-            if (res.show && !seenIds.has(res.show.id)) {
-              const genrePass = matchesGenreFilter(res.show, request.genre);
-              const countryPass = matchesCountryFilter(res.show, request.country);
-              if (!genrePass || !countryPass) continue;
+            const seenIds = new Set<number>();
+            for (const res of fallbackResults) {
+              if (res.show && !seenIds.has(res.show.id)) {
+                const genrePass = matchesGenreFilter(res.show, request.genre);
+                const countryPass = matchesCountryFilter(res.show, request.country);
+                if (!genrePass || !countryPass) continue;
 
-              seenIds.add(res.show.id);
-              fallbackItems.push(
-                tvmazeResolver.mapShowToVerifiedItem(
-                  res.show,
-                  "Direct title match from TVmaze catalog."
-                )
-              );
+                seenIds.add(res.show.id);
+                fallbackItems.push(
+                  tvmazeResolver.mapShowToVerifiedItem(
+                    res.show,
+                    "Direct title match from TVmaze catalog."
+                  )
+                );
+              }
+              if (fallbackItems.length >= config.maxCandidates) break;
             }
-            if (fallbackItems.length >= config.maxCandidates) break;
+          } catch (err) {
+            tvmazeError = err;
           }
         }
       }
 
-      if (fallbackItems.length > 0) {
+      // C. Universal Wikipedia Fallback Search (for both Movies & Series)
+      const wikiFallbackItems: VerifiedEntertainmentItem[] = [];
+      try {
+        if (wikipediaResolver.getCallCount() < 4) {
+          const wikiStart = Date.now();
+          const wikiSearchResults = await wikipediaResolver.search(trimmedQuery, 4);
+          for (const res of wikiSearchResults) {
+            const summary = await wikipediaResolver.fetchPageSummary(res.title);
+            if (summary && wikipediaResolver.isEntertainmentPage(summary)) {
+              const mediaType = wikipediaResolver.inferMediaType(summary);
+              if (contentType === "MOVIE" && mediaType !== "MOVIE") continue;
+              if (contentType === "SERIES" && mediaType !== "TV_SERIES") continue;
+
+              wikiFallbackItems.push(
+                wikipediaResolver.mapSummaryToVerifiedItem(
+                  summary,
+                  `Direct title match from Wikipedia (${mediaType === "MOVIE" ? "Film" : "Series"}).`,
+                  mediaType
+                )
+              );
+            }
+            if (wikiFallbackItems.length >= 3) break;
+          }
+          wikipediaDurationMs = (wikipediaDurationMs ?? 0) + (Date.now() - wikiStart);
+        }
+      } catch {
+        // Ignore isolated Wikipedia fallback errors
+      }
+
+      // Combine all sources: D1 High-Confidence > Live Fallbacks > D1 Broad Fallbacks
+      const mergedFallback = Deduplicator.mergeAndDeduplicate([
+        ...d1HighConfidenceItems,
+        ...fallbackItems,
+        ...wikiFallbackItems,
+        ...d1FallbackItems
+      ]);
+
+      if (mergedFallback.length === 0 && (tvmazeError || wikidataError)) {
+        throw (tvmazeError || wikidataError);
+      }
+
+      if (mergedFallback.length > 0) {
+        triggerBackgroundCaching([...fallbackItems, ...wikiFallbackItems]);
+
         const genreNotice = isSingleWordGenre 
           ? (contentType === "MOVIE"
               ? " (Wikidata provides keyword search; for complete genre exploration, browse catalog filters.)"
@@ -486,14 +691,23 @@ export async function executeDiscoveryPipeline(
             ? `AI discovery is temporarily unavailable in this region. Showing direct title matches.${genreNotice}`
             : `AI semantic matching is resting. Showing direct title matches.${genreNotice}`;
 
-        const diag = buildDiagnostic("CATALOG_SEARCH", true, fallbackItems.length);
+        const totalCount = Math.max(mergedFallback.length, d1TotalCount);
+        const startIndex = (requestedPage - 1) * requestedLimit;
+        const paginatedFallback = mergedFallback.slice(startIndex, startIndex + requestedLimit);
+        const hasMore = (startIndex + requestedLimit < mergedFallback.length) || (d1TotalCount > startIndex + requestedLimit);
+
+        const diag = buildDiagnostic("CATALOG_SEARCH", true, paginatedFallback.length);
         logDiscoveryDiagnostic(diag);
 
         const response: DiscoverResponse = {
           mode: "CATALOG_SEARCH",
           query: trimmedQuery,
-          resolvedCount: fallbackItems.length,
-          items: fallbackItems,
+          resolvedCount: paginatedFallback.length,
+          totalCount,
+          page: requestedPage,
+          limit: requestedLimit,
+          hasMore,
+          items: paginatedFallback,
           disclaimer: fallbackDisclaimer,
           fallbackUsed: true,
           diagnostic: diag
@@ -543,7 +757,7 @@ export async function executeDiscoveryPipeline(
         : (contentType === "MOVIE" ? "No matching movies found in the catalog." : "No matching shows found in TVmaze catalog.");
   }
 
-  const hasCatalogActivity = tvmazeResolver.getCallCount() > 0 || wikidataResolver.getCallCount() > 0;
+  const hasCatalogActivity = tvmazeResolver.getCallCount() > 0 || wikidataResolver.getCallCount() > 0 || wikipediaResolver.getCallCount() > 0;
   const diag = buildDiagnostic("EMPTY", geminiFailed || hasCatalogActivity || !isDirectQuery, 0);
   logDiscoveryDiagnostic(diag);
 
