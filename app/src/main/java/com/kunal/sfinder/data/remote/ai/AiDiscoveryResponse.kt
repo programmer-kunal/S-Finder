@@ -4,7 +4,19 @@ import com.kunal.sfinder.domain.model.DiscoveryMode
 import com.kunal.sfinder.domain.model.EntertainmentItem
 
 /**
- * Parsed payload returned by POST /api/v1/discover.
+ * Optional resolved seed summary returned by POST /api/v1/similar.
+ */
+data class SimilarSeedInfo(
+    val id: String,
+    val title: String,
+    val releaseYear: Int? = null,
+    val mediaType: String = "MOVIE",
+    val posterUrl: String? = null,
+    val genres: List<String> = emptyList()
+)
+
+/**
+ * Parsed payload returned by POST /api/v1/discover and POST /api/v1/similar.
  */
 data class AiDiscoveryResponse(
     val mode: DiscoveryMode,
@@ -17,7 +29,8 @@ data class AiDiscoveryResponse(
     val page: Int = 1,
     val limit: Int = 20,
     val hasMore: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val seed: SimilarSeedInfo? = null
 )
 
 /**

@@ -41,9 +41,10 @@ import com.kunal.sfinder.ui.theme.TextSecondary
 fun ContentTypeSelector(
     selectedContentType: ContentType,
     onContentTypeSelected: (ContentType) -> Unit,
-    onOpenFilters: () -> Unit,
+    onOpenFilters: () -> Unit = {},
     activeFiltersCount: Int = 0,
     onClearFilters: (() -> Unit)? = null,
+    showFiltersButton: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val hasActiveFilters = activeFiltersCount > 0
@@ -88,55 +89,57 @@ fun ContentTypeSelector(
         }
 
         // Action cluster on the right: [Clear filters ✕] [Filters (n)]
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (hasActiveFilters && onClearFilters != null) {
+        if (showFiltersButton) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hasActiveFilters && onClearFilters != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onClearFilters() }
+                            .padding(horizontal = 4.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Clear filters ✕",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = ChampagneGold,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        )
+                    }
+                }
+
+                // Existing Filters trigger pill (aligned at far right)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .clickable { onClearFilters() }
-                        .padding(horizontal = 4.dp, vertical = 7.dp)
+                        .background(if (hasActiveFilters) ChampagneGold else CinemaSurfaceElevated)
+                        .border(1.dp, if (hasActiveFilters) ChampagneGold else CinemaBorder, RoundedCornerShape(50))
+                        .clickable { onOpenFilters() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
                 ) {
-                    Text(
-                        text = "Clear filters ✕",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            color = ChampagneGold,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.List,
+                            contentDescription = "Filters",
+                            tint = if (hasActiveFilters) CinemaBackground else ChampagneGoldLight,
+                            modifier = Modifier.size(14.dp)
                         )
-                    )
-                }
-            }
-
-            // Existing Filters trigger pill (aligned at far right)
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (hasActiveFilters) ChampagneGold else CinemaSurfaceElevated)
-                    .border(1.dp, if (hasActiveFilters) ChampagneGold else CinemaBorder, RoundedCornerShape(50))
-                    .clickable { onOpenFilters() }
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.List,
-                        contentDescription = "Filters",
-                        tint = if (hasActiveFilters) CinemaBackground else ChampagneGoldLight,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (hasActiveFilters) "Filters ($activeFiltersCount)" else "Filters",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            color = if (hasActiveFilters) CinemaBackground else TextSecondary,
-                            fontWeight = if (hasActiveFilters) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 12.sp
+                        Text(
+                            text = if (hasActiveFilters) "Filters ($activeFiltersCount)" else "Filters",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = if (hasActiveFilters) CinemaBackground else TextSecondary,
+                                fontWeight = if (hasActiveFilters) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 12.sp
+                            )
                         )
-                    )
+                    }
                 }
             }
         }

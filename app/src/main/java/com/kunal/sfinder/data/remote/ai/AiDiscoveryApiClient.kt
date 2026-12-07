@@ -79,6 +79,76 @@ class AiDiscoveryApiClient(
     }
 
     /**
+     * Queries POST /api/v1/similar for titles matching the tone, tropes, and story DNA
+     * of a given seed title or catalog ID.
+     */
+    suspend fun findSimilar(
+        seedId: String? = null,
+        seedTitle: String? = null,
+        mediaType: ContentType = ContentType.ALL,
+        genre: String = "ANY",
+        country: String = "ANY",
+        page: Int = 1,
+        limit: Int = 20
+    ): AiDiscoveryResponse = withContext(Dispatchers.IO) {
+        val cleanId = seedId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanTitle = seedTitle?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanId == null && cleanTitle == null) {
+            return@withContext AiDiscoveryResponse(
+                mode = DiscoveryMode.EMPTY,
+                query = "",
+                resolvedCount = 0,
+                items = emptyList(),
+                disclaimer = null,
+                fallbackUsed = false,
+                totalCount = 0,
+                page = page,
+                limit = limit,
+                hasMore = false
+            )
+        }
+
+        val endpoint = "$baseUrl/api/v1/similar"
+        val requestJson = buildSimilarRequestJson(
+            seedId = cleanId,
+            seedTitle = cleanTitle,
+            mediaType = mediaType,
+            genre = genre,
+            country = country,
+            page = page,
+            limit = limit
+        )
+        val responseBody = executePost(endpoint, requestJson)
+        parseDiscoveryResponse(responseBody)
+    }
+
+    fun buildSimilarRequestJson(
+        seedId: String? = null,
+        seedTitle: String? = null,
+        mediaType: ContentType = ContentType.ALL,
+        genre: String = "ANY",
+        country: String = "ANY",
+        page: Int = 1,
+        limit: Int = 20
+    ): String {
+        val apiMediaType = when (mediaType) {
+            ContentType.ALL -> "ALL"
+            ContentType.MOVIES -> "MOVIE"
+            ContentType.SERIES -> "SERIES"
+        }
+        return JSONObject().apply {
+            seedId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("seedId", it) }
+            seedTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { put("seedTitle", it) }
+            put("mediaType", apiMediaType)
+            put("genre", genre.trim().ifEmpty { "ANY" })
+            put("country", country.trim().ifEmpty { "ANY" })
+            put("page", page)
+            put("limit", limit)
+            put("clientVersion", "1.2.0")
+        }.toString()
+    }
+
+    /**
      * Retrieves the third-party AI processing and data privacy notice.
      */
     suspend fun fetchPrivacyNotice(): PrivacyNotice = withContext(Dispatchers.IO) {
@@ -194,6 +264,31 @@ class AiDiscoveryApiClient(
             }
         }
 
+        val seedObj = root.optJSONObject("seed")
+        val seedInfo = seedObj?.let { s ->
+            val seedTitle = s.optString("title", "").trim()
+            if (seedTitle.isEmpty()) {
+                null
+            } else {
+                val genres = mutableListOf<String>()
+                val genresArr = s.optJSONArray("genres")
+                if (genresArr != null) {
+                    for (j in 0 until genresArr.length()) {
+                        val g = genresArr.optString(j, "").trim()
+                        if (g.isNotEmpty()) genres.add(g)
+                    }
+                }
+                SimilarSeedInfo(
+                    id = s.optString("id", ""),
+                    title = seedTitle,
+                    releaseYear = s.optInt("releaseYear").takeIf { it > 0 },
+                    mediaType = s.optString("mediaType", "MOVIE"),
+                    posterUrl = s.optString("posterUrl").takeIf { it.isNotBlank() && it != "null" },
+                    genres = genres
+                )
+            }
+        }
+
         return AiDiscoveryResponse(
             mode = mode,
             query = query,
@@ -205,7 +300,8 @@ class AiDiscoveryApiClient(
             page = page,
             limit = limit,
             hasMore = hasMore,
-            error = error
+            error = error,
+            seed = seedInfo
         )
     }
 

@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
 import com.kunal.sfinder.ui.home.HomeScreen
+import com.kunal.sfinder.ui.navigation.MainAppShell
 import com.kunal.sfinder.ui.splash.SplashScreen
 import com.kunal.sfinder.ui.theme.SFinderTheme
 import kotlinx.coroutines.delay
@@ -48,7 +49,7 @@ class MainActivity : ComponentActivity() {
                     if (isSplashing) {
                         SplashScreen()
                     } else {
-                        HomeScreen(
+                        MainAppShell(
                             initialQuery = initialQuery,
                             initialGenre = initialGenre,
                             initialCountry = initialCountry,

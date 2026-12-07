@@ -1,5 +1,7 @@
 package com.kunal.sfinder.domain.model
 
+import com.kunal.sfinder.data.remote.ai.SimilarSeedInfo
+
 /**
  * Represents the observable UI states of the entertainment discovery flow.
  */
@@ -30,7 +32,8 @@ sealed interface SearchResultState {
         val totalCount: Int = items.size,
         val page: Int = 1,
         val hasMore: Boolean = false,
-        val isLoadingMore: Boolean = false
+        val isLoadingMore: Boolean = false,
+        val seedInfo: SimilarSeedInfo? = null
     ) : SearchResultState
 
     /**

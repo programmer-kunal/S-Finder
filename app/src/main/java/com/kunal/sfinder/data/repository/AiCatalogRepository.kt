@@ -1,8 +1,11 @@
 package com.kunal.sfinder.data.repository
 
 import com.kunal.sfinder.data.remote.ai.AiDiscoveryApiClient
+import com.kunal.sfinder.data.remote.ai.AiDiscoveryResponse
+import com.kunal.sfinder.data.remote.ai.AiDiscoveryServerException
 import com.kunal.sfinder.data.remote.ai.PrivacyNotice
 import com.kunal.sfinder.data.remote.tvmaze.TvMazeApiClient
+import com.kunal.sfinder.domain.model.ContentType
 import com.kunal.sfinder.domain.model.DiscoveryMode
 import com.kunal.sfinder.domain.model.DiscoveryResult
 import com.kunal.sfinder.domain.model.EntertainmentItem
@@ -46,57 +49,10 @@ class AiCatalogRepository(
                 limit = query.limit
             )
 
-            when (response.mode) {
-                DiscoveryMode.AI_ENHANCED -> {
-                    emit(
-                        DiscoveryResult(
-                            items = response.items,
-                            mode = DiscoveryMode.AI_ENHANCED,
-                            disclaimer = response.disclaimer ?: "Context-matched using Gemini and verified with TVmaze.",
-                            fallbackUsed = false,
-                            totalCount = response.totalCount,
-                            page = response.page,
-                            limit = response.limit,
-                            hasMore = response.hasMore
-                        )
-                    )
-                }
-
-                DiscoveryMode.CATALOG_SEARCH -> {
-                    emit(
-                        DiscoveryResult(
-                            items = response.items,
-                            mode = DiscoveryMode.CATALOG_SEARCH,
-                            disclaimer = response.disclaimer ?: "Direct catalog search (AI semantic search was not applied).",
-                            fallbackUsed = true,
-                            totalCount = response.totalCount,
-                            page = response.page,
-                            limit = response.limit,
-                            hasMore = response.hasMore
-                        )
-                    )
-                }
-
-                DiscoveryMode.EMPTY -> {
-                    emit(
-                        DiscoveryResult(
-                            items = emptyList(),
-                            mode = DiscoveryMode.EMPTY,
-                            disclaimer = response.disclaimer,
-                            fallbackUsed = response.fallbackUsed,
-                            totalCount = 0,
-                            page = response.page,
-                            limit = response.limit,
-                            hasMore = false
-                        )
-                    )
-                }
-
-                DiscoveryMode.ERROR -> {
-                    // Backend returned an error payload; attempt local direct TVmaze keyword fallback
-                    emit(fallbackToTvMaze(query, "Catalog Search (AI service temporarily unavailable). Data provided by TVmaze (CC BY-SA 4.0)"))
-                }
-            }
+            mapResponseToResult(response)?.let { emit(it) } ?: emit(
+                // Backend returned an error payload; attempt local direct TVmaze keyword fallback
+                fallbackToTvMaze(query, "Catalog Search (AI service temporarily unavailable). Data provided by TVmaze (CC BY-SA 4.0)")
+            )
         } catch (e: Exception) {
             // Worker unreachable, timeout, or network exception:
             // Attempt emergency local TVmaze keyword search fallback
@@ -106,6 +62,85 @@ class AiCatalogRepository(
                 // If TVmaze also fails (e.g. completely offline), propagate original exception
                 throw e
             }
+        }
+    }
+
+    override fun findSimilar(
+        seedId: String?,
+        seedTitle: String?,
+        contentType: ContentType,
+        genre: String,
+        country: String,
+        page: Int,
+        limit: Int
+    ): Flow<DiscoveryResult> = flow {
+        val cleanId = seedId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanTitle = seedTitle?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanId == null && cleanTitle == null) {
+            emit(
+                DiscoveryResult(
+                    items = emptyList(),
+                    mode = DiscoveryMode.EMPTY,
+                    disclaimer = null,
+                    fallbackUsed = false
+                )
+            )
+            return@flow
+        }
+
+        val response = aiClient.findSimilar(
+            seedId = cleanId,
+            seedTitle = cleanTitle,
+            mediaType = contentType,
+            genre = genre,
+            country = country,
+            page = page,
+            limit = limit
+        )
+        val mapped = mapResponseToResult(response)
+            ?: throw AiDiscoveryServerException(400, response.error ?: "Similarity request failed")
+        emit(mapped)
+    }
+
+    private fun mapResponseToResult(response: AiDiscoveryResponse): DiscoveryResult? {
+        return when (response.mode) {
+            DiscoveryMode.AI_ENHANCED -> DiscoveryResult(
+                items = response.items,
+                mode = DiscoveryMode.AI_ENHANCED,
+                disclaimer = response.disclaimer ?: "Context-matched using Gemini and verified with TVmaze.",
+                fallbackUsed = false,
+                totalCount = response.totalCount,
+                page = response.page,
+                limit = response.limit,
+                hasMore = response.hasMore,
+                seedInfo = response.seed
+            )
+
+            DiscoveryMode.CATALOG_SEARCH -> DiscoveryResult(
+                items = response.items,
+                mode = DiscoveryMode.CATALOG_SEARCH,
+                disclaimer = response.disclaimer ?: "Direct catalog search (AI semantic search was not applied).",
+                fallbackUsed = true,
+                totalCount = response.totalCount,
+                page = response.page,
+                limit = response.limit,
+                hasMore = response.hasMore,
+                seedInfo = response.seed
+            )
+
+            DiscoveryMode.EMPTY -> DiscoveryResult(
+                items = emptyList(),
+                mode = DiscoveryMode.EMPTY,
+                disclaimer = response.disclaimer,
+                fallbackUsed = response.fallbackUsed,
+                totalCount = 0,
+                page = response.page,
+                limit = response.limit,
+                hasMore = false,
+                seedInfo = response.seed
+            )
+
+            DiscoveryMode.ERROR -> null
         }
     }
 

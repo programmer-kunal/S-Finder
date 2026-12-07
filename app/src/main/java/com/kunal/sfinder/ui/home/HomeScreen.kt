@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,8 @@ import com.kunal.sfinder.ui.components.IdleWelcomeView
 import com.kunal.sfinder.ui.components.LoadingStateView
 import com.kunal.sfinder.ui.components.SearchInputBar
 import com.kunal.sfinder.ui.components.SuggestionChipsSection
+import com.kunal.sfinder.ui.components.TitleDetailDialog
+import com.kunal.sfinder.ui.components.openWhereToWatch
 import com.kunal.sfinder.ui.theme.ChampagneGold
 import com.kunal.sfinder.ui.theme.ChampagneGoldLight
 import com.kunal.sfinder.ui.theme.ChampagneGoldMuted
@@ -87,48 +90,71 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
-/**
- * Main discovery screen for S Finder.
- * Phase 5: Gemini-assisted semantic discovery grounded in TVmaze with discreet badges & fallback.
- */
-@Composable
-fun HomeScreen(
-    modifier: Modifier = Modifier,
+internal fun mapDiscoveryErrorMessage(error: Throwable): String {
+    return when (error) {
+        is AiDiscoveryRateLimitException, is TvMazeRateLimitException ->
+            "Request limit reached. Please wait a moment before searching again."
+        is AiDiscoveryNetworkException, is TvMazeNetworkException ->
+            "Network error: Unable to reach discovery service. Please check your internet connection."
+        else -> error.message ?: "Failed to retrieve discovery results."
+    }
+}
+
+class DiscoverTabStateHolder(
     initialQuery: String? = null,
     initialGenre: String = "ANY",
     initialCountry: String = "ANY",
     initialContentType: ContentType = ContentType.ALL,
-    repository: EntertainmentCatalogRepository = remember { AiCatalogRepository() }
+    private val repository: EntertainmentCatalogRepository,
+    private val coroutineScope: kotlinx.coroutines.CoroutineScope,
+    val resultsListState: LazyListState
 ) {
-    val coroutineScope = rememberCoroutineScope()
+    var searchQuery by mutableStateOf(initialQuery ?: "")
+    var selectedCategory by mutableStateOf(
+        when (initialContentType) {
+            ContentType.ALL -> MediaType.ALL
+            ContentType.MOVIES -> MediaType.MOVIES
+            ContentType.SERIES -> MediaType.TV_SERIES
+        }
+    )
+    var selectedContentType by mutableStateOf(initialContentType)
+    var selectedGenre by mutableStateOf(initialGenre)
+    var selectedCountry by mutableStateOf(initialCountry)
+    var resultState by mutableStateOf<SearchResultState>(SearchResultState.Idle)
 
-    var searchQuery by remember { mutableStateOf(initialQuery ?: "") }
-    var selectedCategory by remember {
-        mutableStateOf(
-            when (initialContentType) {
-                ContentType.ALL -> MediaType.ALL
-                ContentType.MOVIES -> MediaType.MOVIES
-                ContentType.SERIES -> MediaType.TV_SERIES
-            }
-        )
+    private var searchJob: Job? = null
+    private var currentRequestId: Int = 0
+    private var lastSubmittedQuery: String? = null
+    private var lastSubmittedContentType: ContentType? = null
+    private var lastSubmittedGenre: String? = null
+    private var lastSubmittedCountry: String? = null
+
+    fun cancelActiveSearch() {
+        searchJob?.cancel()
+        resultState = SearchResultState.Idle
     }
-    var selectedContentType by remember { mutableStateOf(initialContentType) }
-    var selectedGenre by remember { mutableStateOf(initialGenre) }
-    var selectedCountry by remember { mutableStateOf(initialCountry) }
-    var showFilterDialog by remember { mutableStateOf(false) }
-    var resultState by remember { mutableStateOf<SearchResultState>(SearchResultState.Idle) }
-    val resultsListState = rememberLazyListState()
-    var showPrivacyDialog by remember { mutableStateOf(false) }
-    var showStatusDialog by remember { mutableStateOf(false) }
-    var statusDialogInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    // Active search coroutine reference & request ID tracking to cancel prior in-flight searches and discard stale responses
-    var searchJob by remember { mutableStateOf<Job?>(null) }
-    var currentRequestId by remember { mutableStateOf(0) }
-    var lastSubmittedQuery by remember { mutableStateOf<String?>(null) }
-    var lastSubmittedContentType by remember { mutableStateOf<ContentType?>(null) }
-    var lastSubmittedGenre by remember { mutableStateOf<String?>(null) }
-    var lastSubmittedCountry by remember { mutableStateOf<String?>(null) }
+    fun clearResults() {
+        searchJob?.cancel()
+        resultState = SearchResultState.Idle
+        searchQuery = ""
+        lastSubmittedQuery = null
+        lastSubmittedContentType = null
+        lastSubmittedGenre = null
+        lastSubmittedCountry = null
+    }
+
+    fun onQueryTextChange(newText: String) {
+        searchQuery = newText
+        if (newText.isBlank() && resultState !is SearchResultState.Idle) {
+            searchJob?.cancel()
+            resultState = SearchResultState.Idle
+            lastSubmittedQuery = null
+            lastSubmittedContentType = null
+            lastSubmittedGenre = null
+            lastSubmittedCountry = null
+        }
+    }
 
     fun executeSearch(
         query: String,
@@ -141,16 +167,10 @@ fun HomeScreen(
     ) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
-            searchJob?.cancel()
-            resultState = SearchResultState.Idle
-            lastSubmittedQuery = null
-            lastSubmittedContentType = null
-            lastSubmittedGenre = null
-            lastSubmittedCountry = null
+            clearResults()
             return
         }
 
-        // Prevent duplicate submissions from rapid repeated taps or identical re-evaluations
         if (!force &&
             !isLoadMore &&
             trimmed == lastSubmittedQuery &&
@@ -162,7 +182,6 @@ fun HomeScreen(
             return
         }
 
-        // Cancel any existing in-flight search coroutine
         searchJob?.cancel()
         val requestId = ++currentRequestId
         lastSubmittedQuery = trimmed
@@ -205,14 +224,10 @@ fun HomeScreen(
                                     resultState = current.copy(isLoadingMore = false)
                                 }
                             } else {
-                                val errorMsg = when (error) {
-                                    is AiDiscoveryRateLimitException, is TvMazeRateLimitException ->
-                                        "Request limit reached. Please wait a moment before searching again."
-                                    is AiDiscoveryNetworkException, is TvMazeNetworkException ->
-                                        "Network error: Unable to reach discovery service. Please check your internet connection."
-                                    else -> error.message ?: "Failed to retrieve discovery results."
-                                }
-                                resultState = SearchResultState.Error(message = errorMsg, canRetry = true)
+                                resultState = SearchResultState.Error(
+                                    message = mapDiscoveryErrorMessage(error),
+                                    canRetry = true
+                                )
                             }
                         }
                     }
@@ -281,23 +296,79 @@ fun HomeScreen(
                             resultState = current.copy(isLoadingMore = false)
                         }
                     } else {
-                        val errorMsg = when (e) {
-                            is AiDiscoveryRateLimitException, is TvMazeRateLimitException ->
-                                "Request limit reached. Please wait a moment before searching again."
-                            is AiDiscoveryNetworkException, is TvMazeNetworkException ->
-                                "Network error: Unable to reach discovery service. Please check your internet connection."
-                            else -> e.message ?: "Failed to complete discovery."
-                        }
-                        resultState = SearchResultState.Error(message = errorMsg, canRetry = true)
+                        resultState = SearchResultState.Error(
+                            message = mapDiscoveryErrorMessage(e),
+                            canRetry = true
+                        )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun rememberDiscoverTabStateHolder(
+    initialQuery: String? = null,
+    initialGenre: String = "ANY",
+    initialCountry: String = "ANY",
+    initialContentType: ContentType = ContentType.ALL,
+    repository: EntertainmentCatalogRepository = remember { AiCatalogRepository() }
+): DiscoverTabStateHolder {
+    val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    return remember(repository) {
+        DiscoverTabStateHolder(
+            initialQuery = initialQuery,
+            initialGenre = initialGenre,
+            initialCountry = initialCountry,
+            initialContentType = initialContentType,
+            repository = repository,
+            coroutineScope = coroutineScope,
+            resultsListState = listState
+        )
+    }
+}
+
+/**
+ * Main discovery screen for S Finder.
+ * Phase 6A: Supports standalone launch or hosting inside the 3-tab bottom navigation shell.
+ */
+@Composable
+fun HomeScreen(
+    modifier: Modifier = Modifier,
+    initialQuery: String? = null,
+    initialGenre: String = "ANY",
+    initialCountry: String = "ANY",
+    initialContentType: ContentType = ContentType.ALL,
+    repository: EntertainmentCatalogRepository = remember { AiCatalogRepository() },
+    externalStateHolder: DiscoverTabStateHolder? = null,
+    onFindSimilar: ((EntertainmentItem) -> Unit)? = null,
+    useScaffold: Boolean = true
+) {
+    val stateHolder = externalStateHolder ?: rememberDiscoverTabStateHolder(
+        initialQuery = initialQuery,
+        initialGenre = initialGenre,
+        initialCountry = initialCountry,
+        initialContentType = initialContentType,
+        repository = repository
+    )
+    val context = LocalContext.current
+
+    var showFilterDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showStatusDialog by remember { mutableStateOf(false) }
+    var statusDialogInfo by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var detailItem by remember { mutableStateOf<EntertainmentItem?>(null) }
 
     LaunchedEffect(initialQuery) {
-        if (!initialQuery.isNullOrBlank()) {
-            executeSearch(initialQuery, selectedContentType, selectedGenre, selectedCountry)
+        if (!initialQuery.isNullOrBlank() && stateHolder.resultState is SearchResultState.Idle) {
+            stateHolder.executeSearch(
+                initialQuery,
+                stateHolder.selectedContentType,
+                stateHolder.selectedGenre,
+                stateHolder.selectedCountry
+            )
         }
     }
 
@@ -313,37 +384,52 @@ fun HomeScreen(
         )
     }
 
+    detailItem?.let { item ->
+        TitleDetailDialog(
+            item = item,
+            onDismiss = { detailItem = null },
+            onFindSimilar = { target ->
+                onFindSimilar?.invoke(target)
+            },
+            onWhereToWatch = { target ->
+                openWhereToWatch(context, target.title, target.releaseYear)
+            }
+        )
+    }
+
     if (showFilterDialog) {
         FilterDialog(
-            initialGenre = selectedGenre,
-            initialCountry = selectedCountry,
+            initialGenre = stateHolder.selectedGenre,
+            initialCountry = stateHolder.selectedCountry,
             onApply = { newGenre, newCountry ->
-                selectedGenre = newGenre
-                selectedCountry = newCountry
+                stateHolder.selectedGenre = newGenre
+                stateHolder.selectedCountry = newCountry
                 showFilterDialog = false
-                if (searchQuery.isNotBlank() && resultState !is SearchResultState.Idle) {
-                    executeSearch(searchQuery, selectedContentType, newGenre, newCountry, force = true)
+                if (stateHolder.searchQuery.isNotBlank() && stateHolder.resultState !is SearchResultState.Idle) {
+                    stateHolder.executeSearch(
+                        stateHolder.searchQuery,
+                        stateHolder.selectedContentType,
+                        newGenre,
+                        newCountry,
+                        force = true
+                    )
                 }
             },
             onDismiss = { showFilterDialog = false }
         )
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = CinemaBackground
-    ) { innerPadding ->
+    val screenBody: @Composable (Modifier) -> Unit = { bodyModifier ->
         Column(
-            modifier = Modifier
+            modifier = bodyModifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(modifier = Modifier.height(6.dp))
 
             // Brand Header: App Name + Tagline + Live Status Pill & Privacy Trigger
             HeaderSection(
-                resultState = resultState,
+                resultState = stateHolder.resultState,
                 onStatusClick = { title, explanation ->
                     statusDialogInfo = Pair(title, explanation)
                     showStatusDialog = true
@@ -355,20 +441,17 @@ fun HomeScreen(
 
             // Expandable Multiline Search Input
             SearchInputBar(
-                queryText = searchQuery,
+                queryText = stateHolder.searchQuery,
                 onQueryChange = { newText ->
-                    searchQuery = newText
-                    if (newText.isBlank() && resultState !is SearchResultState.Idle) {
-                        searchJob?.cancel()
-                        resultState = SearchResultState.Idle
-                        lastSubmittedQuery = null
-                        lastSubmittedContentType = null
-                        lastSubmittedGenre = null
-                        lastSubmittedCountry = null
-                    }
+                    stateHolder.onQueryTextChange(newText)
                 },
                 onSearchSubmit = { query ->
-                    executeSearch(query, selectedContentType, selectedGenre, selectedCountry)
+                    stateHolder.executeSearch(
+                        query,
+                        stateHolder.selectedContentType,
+                        stateHolder.selectedGenre,
+                        stateHolder.selectedCountry
+                    )
                 }
             )
 
@@ -376,25 +459,33 @@ fun HomeScreen(
 
             // Primary Content-Type Selector: All | Movies | Series & Secondary Filters Pill
             ContentTypeSelector(
-                selectedContentType = selectedContentType,
+                selectedContentType = stateHolder.selectedContentType,
                 onContentTypeSelected = { newType ->
-                    selectedContentType = newType
-                    if (searchQuery.isNotBlank() && resultState !is SearchResultState.Idle) {
-                        executeSearch(searchQuery, contentType = newType, force = true)
+                    stateHolder.selectedContentType = newType
+                    if (stateHolder.searchQuery.isNotBlank() && stateHolder.resultState !is SearchResultState.Idle) {
+                        stateHolder.executeSearch(stateHolder.searchQuery, contentType = newType, force = true)
                     }
                 },
                 onOpenFilters = { showFilterDialog = true },
                 onClearFilters = {
-                    val hadActiveFilters = selectedGenre != "ANY" || selectedCountry != "ANY"
+                    val hadActiveFilters =
+                        stateHolder.selectedGenre != "ANY" || stateHolder.selectedCountry != "ANY"
                     if (hadActiveFilters) {
-                        selectedGenre = "ANY"
-                        selectedCountry = "ANY"
-                        if (searchQuery.isNotBlank() && resultState !is SearchResultState.Idle) {
-                            executeSearch(searchQuery, selectedContentType, genre = "ANY", country = "ANY", force = true)
+                        stateHolder.selectedGenre = "ANY"
+                        stateHolder.selectedCountry = "ANY"
+                        if (stateHolder.searchQuery.isNotBlank() && stateHolder.resultState !is SearchResultState.Idle) {
+                            stateHolder.executeSearch(
+                                stateHolder.searchQuery,
+                                stateHolder.selectedContentType,
+                                genre = "ANY",
+                                country = "ANY",
+                                force = true
+                            )
                         }
                     }
                 },
-                activeFiltersCount = (if (selectedGenre != "ANY") 1 else 0) + (if (selectedCountry != "ANY") 1 else 0)
+                activeFiltersCount = (if (stateHolder.selectedGenre != "ANY") 1 else 0) +
+                    (if (stateHolder.selectedCountry != "ANY") 1 else 0)
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -402,12 +493,12 @@ fun HomeScreen(
             // Suggestion Inspiration Chips
             SuggestionChipsSection(
                 onChipClick = { chip ->
-                    searchQuery = chip.promptText
-                    executeSearch(
+                    stateHolder.searchQuery = chip.promptText
+                    stateHolder.executeSearch(
                         chip.promptText,
-                        contentType = selectedContentType,
-                        genre = selectedGenre,
-                        country = selectedCountry,
+                        contentType = stateHolder.selectedContentType,
+                        genre = stateHolder.selectedGenre,
+                        country = stateHolder.selectedCountry,
                         force = true
                     )
                 }
@@ -422,7 +513,7 @@ fun HomeScreen(
                     .weight(1f)
             ) {
                 AnimatedContent(
-                    targetState = resultState,
+                    targetState = stateHolder.resultState,
                     contentKey = { state ->
                         when (state) {
                             is SearchResultState.Idle -> 0
@@ -440,8 +531,14 @@ fun HomeScreen(
                         is SearchResultState.Idle -> {
                             IdleWelcomeView(
                                 onExampleSelect = { exampleText ->
-                                    searchQuery = exampleText
-                                    executeSearch(exampleText, selectedContentType, selectedGenre, selectedCountry, force = true)
+                                    stateHolder.searchQuery = exampleText
+                                    stateHolder.executeSearch(
+                                        exampleText,
+                                        stateHolder.selectedContentType,
+                                        stateHolder.selectedGenre,
+                                        stateHolder.selectedCountry,
+                                        force = true
+                                    )
                                 }
                             )
                         }
@@ -462,17 +559,16 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable {
-                                            searchJob?.cancel()
-                                            resultState = SearchResultState.Idle
+                                            stateHolder.cancelActiveSearch()
                                         }
                                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                                    )
+                                )
                             }
                         }
 
                         is SearchResultState.Unsupported -> {
                             EmptyStateView(
-                                queryText = searchQuery,
+                                queryText = stateHolder.searchQuery,
                                 suggestions = listOf("Try searching with Content Type 'All' or 'Series'"),
                                 customMessage = state.message
                             )
@@ -489,14 +585,14 @@ fun HomeScreen(
                                 totalCount = state.totalCount,
                                 hasMore = state.hasMore,
                                 isLoadingMore = state.isLoadingMore,
-                                listState = resultsListState,
+                                listState = stateHolder.resultsListState,
                                 onLoadMore = {
                                     if (!state.isLoadingMore && state.hasMore) {
-                                        executeSearch(
+                                        stateHolder.executeSearch(
                                             query = state.queryText,
-                                            contentType = selectedContentType,
-                                            genre = selectedGenre,
-                                            country = selectedCountry,
+                                            contentType = stateHolder.selectedContentType,
+                                            genre = stateHolder.selectedGenre,
+                                            country = stateHolder.selectedCountry,
                                             force = true,
                                             page = state.page + 1,
                                             isLoadMore = true
@@ -504,15 +600,14 @@ fun HomeScreen(
                                     }
                                 },
                                 onCloseResults = {
-                                    searchJob?.cancel()
-                                    resultState = SearchResultState.Idle
-                                    searchQuery = ""
-                                    lastSubmittedQuery = null
-                                    lastSubmittedContentType = null
-                                    lastSubmittedGenre = null
-                                    lastSubmittedCountry = null
+                                    stateHolder.clearResults()
                                 },
-                                onPrivacyClick = { showPrivacyDialog = true }
+                                onPrivacyClick = { showPrivacyDialog = true },
+                                onCardClick = { clicked -> detailItem = clicked },
+                                onFindSimilar = onFindSimilar,
+                                onWhereToWatch = { target ->
+                                    openWhereToWatch(context, target.title, target.releaseYear)
+                                }
                             )
                         }
 
@@ -553,16 +648,16 @@ fun HomeScreen(
                             ErrorStateView(
                                 message = state.message,
                                 onRetry = {
-                                    if (searchQuery.isNotBlank()) {
-                                        executeSearch(
-                                            searchQuery,
-                                            selectedContentType,
-                                            selectedGenre,
-                                            selectedCountry,
+                                    if (stateHolder.searchQuery.isNotBlank()) {
+                                        stateHolder.executeSearch(
+                                            stateHolder.searchQuery,
+                                            stateHolder.selectedContentType,
+                                            stateHolder.selectedGenre,
+                                            stateHolder.selectedCountry,
                                             force = true
                                         )
                                     } else {
-                                        resultState = SearchResultState.Idle
+                                        stateHolder.cancelActiveSearch()
                                     }
                                 },
                                 canRetry = state.canRetry
@@ -573,11 +668,24 @@ fun HomeScreen(
             }
         }
     }
+
+    if (useScaffold) {
+        Scaffold(
+            modifier = modifier.fillMaxSize(),
+            containerColor = CinemaBackground
+        ) { innerPadding ->
+            screenBody(Modifier.padding(innerPadding))
+        }
+    } else {
+        screenBody(modifier)
+    }
 }
 
 @Composable
-private fun HeaderSection(
+internal fun HeaderSection(
     resultState: SearchResultState,
+    title: String = "S Finder",
+    subtitle: String = "Discover What To Watch",
     onStatusClick: (title: String, explanation: String) -> Unit = { _, _ -> },
     onPrivacyClick: () -> Unit = {}
 ) {
@@ -588,7 +696,7 @@ private fun HeaderSection(
     ) {
         Column {
             Text(
-                text = "S Finder",
+                text = title,
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontWeight = FontWeight.ExtraBold,
                     color = TextPrimary,
@@ -600,7 +708,7 @@ private fun HeaderSection(
             Spacer(modifier = Modifier.height(2.dp))
 
             Text(
-                text = "Discover What To Watch",
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondary,
                     fontSize = 12.sp
@@ -711,7 +819,7 @@ private fun HeaderSection(
 }
 
 @Composable
-private fun ModeStatusBadgeRow(
+internal fun ModeStatusBadgeRow(
     mode: DiscoveryMode,
     fallbackUsed: Boolean,
     onPrivacyClick: () -> Unit
@@ -792,7 +900,10 @@ private fun SearchResultsList(
     listState: LazyListState = rememberLazyListState(),
     onLoadMore: () -> Unit = {},
     onCloseResults: () -> Unit = {},
-    onPrivacyClick: () -> Unit = {}
+    onPrivacyClick: () -> Unit = {},
+    onCardClick: (EntertainmentItem) -> Unit = {},
+    onFindSimilar: ((EntertainmentItem) -> Unit)? = null,
+    onWhereToWatch: ((EntertainmentItem) -> Unit)? = null
 ) {
     LazyColumn(
         state = listState,
@@ -878,7 +989,12 @@ private fun SearchResultsList(
                 items = items,
                 key = { it.id }
             ) { item ->
-                EntertainmentCard(item = item)
+                EntertainmentCard(
+                    item = item,
+                    onClick = { onCardClick(item) },
+                    onFindSimilar = onFindSimilar,
+                    onWhereToWatch = onWhereToWatch
+                )
             }
 
             // Load More button when additional pages exist in catalog
@@ -1048,7 +1164,7 @@ fun CompactResultRow(
  * Clean Midnight Cinema dialog explaining third-party AI processing and data privacy.
  */
 @Composable
-private fun PrivacyNoticeDialog(
+internal fun PrivacyNoticeDialog(
     onDismiss: () -> Unit
 ) {
     val scrollState = rememberScrollState()
@@ -1157,7 +1273,7 @@ private fun PrivacyNoticeDialog(
  * Non-destructive: dismisses without modifying any active search state.
  */
 @Composable
-private fun StatusExplanationDialog(
+internal fun StatusExplanationDialog(
     title: String,
     explanation: String,
     onDismiss: () -> Unit

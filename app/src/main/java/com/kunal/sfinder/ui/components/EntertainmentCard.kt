@@ -3,6 +3,7 @@ package com.kunal.sfinder.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,8 +77,11 @@ object ImageBitmapCache {
 fun EntertainmentCard(
     item: EntertainmentItem,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit = {}
+    onClick: () -> Unit = {},
+    onFindSimilar: ((EntertainmentItem) -> Unit)? = null,
+    onWhereToWatch: ((EntertainmentItem) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     Card(
         onClick = onClick,
         modifier = modifier
@@ -216,6 +221,66 @@ fun EntertainmentCard(
                         fontSize = 10.sp
                     )
                 )
+            }
+
+            // Quick Actions: One-Tap "S Like" & Zero-Cost "Where to Watch"
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onFindSimilar != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ChampagneGoldMuted)
+                            .border(1.dp, ChampagneGold.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .clickable { onFindSimilar(item) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = SLikeSparklesIcon,
+                            contentDescription = "S Like",
+                            tint = ChampagneGoldLight,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "S Like",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = ChampagneGoldLight,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp
+                            )
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CinemaSurfaceElevated)
+                        .border(1.dp, CinemaBorder, RoundedCornerShape(50))
+                        .clickable {
+                            if (onWhereToWatch != null) {
+                                onWhereToWatch(item)
+                            } else {
+                                openWhereToWatch(context, item.title, item.releaseYear)
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Where to Watch",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp
+                        )
+                    )
+                }
             }
         }
     }
@@ -380,7 +445,7 @@ private fun RatingBadge(rating: Double) {
 }
 
 @Composable
-private fun GenrePill(genre: String) {
+internal fun GenrePill(genre: String) {
     Box(
         modifier = Modifier
             .background(CinemaSurfaceElevated, RoundedCornerShape(50))
@@ -398,7 +463,7 @@ private fun GenrePill(genre: String) {
 }
 
 @Composable
-private fun MatchExplanationBox(explanation: String) {
+internal fun MatchExplanationBox(explanation: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()

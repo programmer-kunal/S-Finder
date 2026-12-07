@@ -56,7 +56,10 @@ fun SearchInputBar(
     onQueryChange: (String) -> Unit,
     onSearchSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
-    placeholder: String = "Describe a plot, mood, relationship, or remembered scene..."
+    placeholder: String = "Describe a plot, mood, relationship, or remembered scene...",
+    actionLabel: String = "Discover",
+    hintLabel: String = "Press Discover to search",
+    buttonTestTag: String = "discover_button"
 ) {
     val focusManager = LocalFocusManager.current
     val isLongDescription = queryText.length > 80 || queryText.contains("\n")
@@ -160,7 +163,7 @@ fun SearchInputBar(
                 }
             } else {
                 Text(
-                    text = "Press Discover to search",
+                    text = hintLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = TextTertiary,
                         fontSize = 11.sp
@@ -176,7 +179,7 @@ fun SearchInputBar(
                         onSearchSubmit(queryText)
                     }
                 },
-                modifier = Modifier.testTag("discover_button"),
+                modifier = Modifier.testTag(buttonTestTag),
                 enabled = queryText.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ChampagneGold,
@@ -188,7 +191,7 @@ fun SearchInputBar(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = "Discover",
+                    text = actionLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = if (queryText.isNotBlank()) CinemaBackground else TextTertiary,
