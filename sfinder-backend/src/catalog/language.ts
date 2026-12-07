@@ -24,6 +24,7 @@ const HINGLISH_FILLERS = new Set([
   "lagta", "lagti", "lagte", "lgta", "lgti", "lgte", "raha", "rahi", "rahe",
   "baat", "karo", "bhi", "toh", "to", "aisi", "aisa", "aise", "chala", "jata", "jaata",
   "dekhna", "dekhni", "dikha", "bata", "acha", "acchi", "accha", "badiya", "badhiya", "yaar", "bhai", "do",
+  "wali", "vaali", "jaisi", "jaisa", "jaise", "sabse", "naya", "nayi", "purana", "purani", "hit", "best",
   "story", "kahani", "with", "a", "an", "the", "in", "and", "of", "but"
 ]);
 
@@ -35,7 +36,8 @@ const DEVANAGARI_FILLERS = new Set([
   "होनी", "होना", "होता", "होती", "होते", "करते", "करता", "करती", "करने", "करें",
   "लगता", "लगती", "लगते", "रहा", "रही", "रहे",
   "बात", "करो", "भी", "तो", "ऐसी", "ऐसा", "ऐसे", "चला", "जाता",
-  "कहानी", "और", "देखना", "देखनी", "चाहता", "चाहती", "दो",
+  "कहानी", "और", "देखना", "देखनी", "चाहता", "चाहती", "दो", "बता", "दिखा",
+  "अच्छी", "अच्छा", "सबसे", "जैसी", "जैसा", "नई", "पुरानी", "हिट", "सुपर",
   "मूवी", "फिल्म", "सीरीज", "शो", "सिनेमा", "धारावाहिक"
 ]);
 
@@ -44,7 +46,11 @@ const TYPO_MAP: Record<string, string> = {
   "acton": "action",
   "dhamekdar": "dhamakedar",
   "dhamkedar": "dhamakedar",
+  "dhamakedaar": "dhamakedar",
+  "dhmakedar": "dhamakedar",
   "movi": "movie",
+  "moovi": "movie",
+  "seris": "series",
   "romentic": "romantic",
   "romntic": "romantic",
   "romanchik": "romanchak",
@@ -59,6 +65,7 @@ const TYPO_MAP: Record<string, string> = {
   "thriler": "thriller",
   "mystry": "mystery",
   "horor": "horror",
+  "fantacy": "fantasy",
   "mazedar": "majedar",
   "bolywood": "bollywood",
   "comdy": "comedy"
@@ -66,53 +73,90 @@ const TYPO_MAP: Record<string, string> = {
 
 // 3. Concept / Keyword mappings to grounded English catalog terminology
 const CONCEPT_MAP: Record<string, string[]> = {
-  // Action & Blockbusters
-  "dhamakedar": ["action", "explosive", "thriller"],
-  "dhamaka": ["action", "explosive"],
-  "धमाकेदार": ["action", "explosive", "thriller"],
+  // Action, Revenge & Blockbusters
+  "dhamakedar": ["dhamakedar", "action", "explosive", "blockbuster"],
+  "dhamaka": ["dhamaka", "action", "explosive"],
+  "धमाकेदार": ["dhamakedar", "action", "explosive", "blockbuster"],
   "masala": ["action", "comedy", "drama", "romance"],
   "मसाला": ["action", "comedy", "drama", "romance"],
-  "zabardast": ["action", "thriller", "drama", "explosive"],
-  "जबरदस्त": ["action", "thriller", "drama", "explosive"],
-  "badla": ["revenge", "action", "thriller"],
-  "बदला": ["revenge", "action", "thriller"],
+  "zabardast": ["action", "thriller", "drama", "adventure"],
+  "जबरदस्त": ["action", "thriller", "drama", "adventure"],
+  "badla": ["revenge", "vengeance", "action", "thriller"],
+  "inteqam": ["revenge", "vengeance", "crime", "drama"],
+  "बदला": ["revenge", "vengeance", "action", "thriller"],
+  "इंतकाम": ["revenge", "vengeance", "crime", "drama"],
   "action": ["action"],
   "एक्शन": ["action"],
   "ड्रामा": ["drama"],
 
+  // Crime & Gangster
+  "jurm": ["crime", "thriller"],
+  "apradh": ["crime", "thriller", "mystery"],
+  "gunda": ["crime", "gangster", "action"],
+  "जुर्म": ["crime", "thriller"],
+  "अपराध": ["crime", "thriller", "mystery"],
+  "गैंगस्टर": ["gangster", "crime", "mafia"],
+  "माफिया": ["mafia", "crime", "thriller"],
+
+  // Emotional & Sad
+  "bhavuk": ["emotional", "drama", "heartfelt"],
+  "dukh": ["sad", "tragedy", "emotional", "drama"],
+  "dard": ["pain", "emotional", "tragedy", "drama"],
+  "भावुक": ["emotional", "drama", "heartfelt"],
+  "इमोशनल": ["emotional", "drama"],
+
+  // Sci-Fi & Space
+  "antariksh": ["space", "science fiction", "sci-fi"],
+  "vigyan": ["science fiction", "sci-fi"],
+  "अंतरिक्ष": ["space", "science fiction", "sci-fi"],
+  "विज्ञान": ["science fiction", "sci-fi"],
+  "भविष्य": ["future", "science fiction", "sci-fi"],
+
   // Friendship & College
-  "dosti": ["friendship", "friends", "buddy", "comedy"],
-  "दोस्ती": ["friendship", "friends", "buddy", "comedy"],
+  "dosti": ["friendship", "friends", "buddy"],
+  "yaari": ["friendship", "friends", "buddy"],
+  "mitr": ["friendship", "friends"],
+  "दोस्ती": ["friendship", "friends", "buddy"],
+  "यारी": ["friendship", "friends", "buddy"],
   "कॉलेज": ["college", "students", "campus"],
 
   // Horror, Mystery & Folklore
   "bhoot": ["horror", "supernatural", "ghost", "thriller"],
+  "pret": ["horror", "supernatural", "ghost"],
   "भूत": ["horror", "supernatural", "ghost", "thriller"],
+  "भूतिया": ["horror", "haunted", "supernatural", "ghost"],
   "daravani": ["horror", "scary", "thriller"],
   "डरावनी": ["horror", "scary", "thriller"],
+  "डर": ["horror", "fear", "scary"],
   "rahasya": ["mystery", "thriller", "secret"],
+  "rahasyamay": ["mystery", "mysterious", "thriller"],
+  "paheli": ["mystery", "puzzle", "detective"],
+  "jasoos": ["detective", "mystery", "investigation"],
+  "jasusi": ["detective", "spy", "mystery"],
   "रहस्य": ["mystery", "thriller", "secret"],
-  "रहस्यमय": ["mystery", "thriller", "secret"],
+  "रहस्यमय": ["mystery", "mysterious", "thriller"],
+  "पहेली": ["mystery", "puzzle", "detective"],
+  "जासूसी": ["detective", "spy", "mystery"],
   "पौराणिक": ["mythology", "folklore", "fantasy"],
-  "jurm": ["crime", "thriller"],
-  "जुर्म": ["crime", "thriller"],
   "romanchak": ["thriller", "adventure", "mystery", "suspense"],
   "रोमांचक": ["thriller", "adventure", "mystery", "suspense"],
 
   // Romance, Love & Rivals
-  "romantic": ["romantic", "romance"],
-  "romance": ["romance", "romantic", "love"],
-  "love": ["love", "romance", "romantic", "lovers"],
-  "lovers": ["lovers", "love", "romance", "romantic"],
+  "romantic": ["romantic"],
+  "romance": ["romance", "romantic"],
+  "love": ["love", "romance", "lovers"],
+  "lovers": ["lovers", "love", "romance"],
   "रोमांटिक": ["romantic", "romance"],
   "pyar": ["love", "romance", "lovers"],
   "pyaar": ["love", "romance", "lovers"],
   "prem": ["love", "romance"],
   "ishq": ["love", "romance", "romantic", "drama"],
+  "mohabbat": ["love", "romance", "drama"],
   "प्यार": ["love", "romance", "lovers"],
   "प्रेम": ["love", "romance"],
   "इश्क़": ["love", "romance", "romantic", "drama"],
   "इश्क": ["love", "romance", "romantic", "drama"],
+  "मोहब्बत": ["love", "romance", "drama"],
   "dushman": ["enemies", "enemy", "rivals", "rivalry"],
   "दुश्मन": ["enemies", "enemy", "rivals", "rivalry"],
   "enemy": ["enemies", "enemy", "rivals", "rivalry"],
@@ -137,22 +181,23 @@ const CONCEPT_MAP: Record<string, string[]> = {
   "achanak": ["unexpected", "sudden", "twist"],
   "अचानक": ["unexpected", "sudden", "twist"],
   "unexpected": ["unexpected", "twists"],
-  "suspense": ["suspense", "suspenseful", "thriller"],
+  "suspense": ["suspense", "thriller"],
   "सस्पेंस": ["suspense", "suspenseful", "thriller"],
-  "thriller": ["thriller", "suspense"],
+  "thriller": ["thriller"],
   "थ्रिलर": ["thriller", "suspense"],
 
   // Comedy & Sitcom
-  "comedy": ["comedy", "sitcom", "funny"],
+  "comedy": ["comedy"],
   "कॉमेडी": ["comedy", "sitcom", "funny"],
   "majedar": ["funny", "comedy", "sitcom"],
   "मजेदार": ["funny", "comedy", "sitcom"],
   "hasya": ["comedy", "humor"],
   "हास्य": ["comedy", "humor"],
   "funny": ["funny", "comedy"],
-  "family": ["family", "household", "family comedy"],
+  "family": ["family"],
   "फैमिली": ["family", "household", "family comedy"],
   "parivar": ["family", "household"],
+  "parivaar": ["family", "household"],
   "परिवार": ["family", "household"],
 
   // Time & Loops

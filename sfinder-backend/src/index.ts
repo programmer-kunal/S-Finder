@@ -1,7 +1,8 @@
 import { readLimitedBodyText } from "./bodyReader";
+import { BoundedIngestionRunner, BoundedRunnerResult } from "./catalog/boundedRunner";
 import { executeDiscoveryPipeline } from "./pipeline";
 import { extractTrustedClientIp, InMemoryRateLimiter } from "./rateLimit";
-import { DiscoverRequest, Env } from "./types";
+import { DiscoverRequest, Env, ExecutionContext } from "./types";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -152,7 +153,7 @@ export default {
           const page = body.page || 1;
           const limit = body.limit || 20;
           // Versioned internal cache key namespace ensures deployments invalidate stale caches
-          const CACHE_NAMESPACE = "v5bz";
+          const CACHE_NAMESPACE = "v5ca";
           const normalized = `${CACHE_NAMESPACE}:${body.contentType || body.category || "ALL"}:${body.genre || "ANY"}:${body.country || "ANY"}:p${page}:l${limit}:${(body.query || "").trim().toLowerCase()}`;
           cacheKey = new Request(`https://cache.sfinder.internal/discover?k=${encodeURIComponent(normalized)}`, {
             method: "GET"
@@ -225,5 +226,34 @@ export default {
       JSON.stringify({ error: "Endpoint not found" }),
       { status: 404, headers: CORS_HEADERS }
     );
+  },
+
+  async scheduled(
+    _controller: { cron?: string; scheduledTime?: number },
+    env: Env,
+    _ctx?: ExecutionContext,
+    fetchFn?: typeof fetch
+  ): Promise<BoundedRunnerResult | null> {
+    if (!env.DB) {
+      console.log("[WeeklyCron] Skipping scheduled ingestion: DB binding unavailable.");
+      return null;
+    }
+
+    try {
+      const runner = new BoundedIngestionRunner(env.DB, {
+        maxDailyRowsWrittenBudget: 15_000,
+        maxPagesPerRun: 1,
+        delayBetweenPagesMs: 400,
+        fetchFn
+      });
+      const result = await runner.runTvMazePilot();
+      console.log(
+        `[WeeklyCron] stopReason=${result.stopReason} pages=${result.pagesProcessed} imported=${result.recordsImported} lastPage=${result.lastPage} writes=${result.rowsWrittenThisRun}`
+      );
+      return result;
+    } catch (err: any) {
+      console.error(`[WeeklyCron] Scheduled run failed: ${err?.message || "Unknown error"}`);
+      return null;
+    }
   }
 };

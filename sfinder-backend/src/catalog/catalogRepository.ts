@@ -365,6 +365,35 @@ export class CatalogRepository {
              ELSE 0.0 END)`
         : "0.0";
 
+      // Cultural affinity tie-breaker: when user queries in Hindi or Hinglish, slightly favor Indian titles on close ties
+      const hindiAffinityClause = queryAnalysis.isHindiOrHinglish
+        ? "(CASE WHEN c.primary_country = 'India' OR c.countries_json LIKE '%India%' THEN 12.0 ELSE 0.0 END)"
+        : "0.0";
+
+      // Multi-term coverage boost: reward rows matching distinct non-stop query tokens (e.g. 'action' AND 'thriller')
+      const coverageTokens = Array.from(
+        new Set(
+          (queryAnalysis.isHindiOrHinglish || queryAnalysis.hasTypoCorrection
+            ? queryAnalysis.normalizedQuery
+            : trimmedQuery
+          )
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, " ")
+            .split(/\s+/)
+            .filter(t => t.length >= 4 && !STOP_WORDS.has(t))
+        )
+      ).slice(0, 4);
+
+      const tokenCoverageClause =
+        coverageTokens.length >= 2
+          ? coverageTokens
+              .map(
+                () =>
+                  "(CASE WHEN (c.title LIKE ? OR c.genres_json LIKE ? OR c.trope_tags LIKE ? OR c.synopsis LIKE ?) THEN 18.0 ELSE 0.0 END)"
+              )
+              .join(" + ")
+          : "0.0";
+
       const searchSql = `
         SELECT c.*,
           (CASE WHEN c.provider IN ('CUSTOM', 'MANUAL') THEN 80.0 ELSE 0.0 END) +
@@ -374,6 +403,8 @@ export class CatalogRepository {
           (-bm25(catalog_fts, 0.0, 10.0, 5.0, 3.0, 2.0, 4.0) * 20.0) +
           ${decadeClause} +
           ${mediaIntentClause} +
+          ${hindiAffinityClause} +
+          (${tokenCoverageClause}) +
           ${timeLoopClause} +
           ${romanceGenreClause} +
           ${enemiesRomanceClause} +
@@ -403,6 +434,13 @@ export class CatalogRepository {
           decade.startYear - 3,    // penalty lower bound: < 1987
           decade.endYear           // penalty upper bound: > 1999
         );
+      }
+
+      if (coverageTokens.length >= 2) {
+        for (const t of coverageTokens) {
+          const pattern = `%${t}%`;
+          searchBinds.push(pattern, pattern, pattern, pattern);
+        }
       }
 
       // For short title queries (1-3 tokens), expand candidate pool on page 1 so genuine typo candidates

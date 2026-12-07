@@ -1,6 +1,7 @@
 import { getResolvedConfig } from "./config";
 import { BroadDiscoveryEngine } from "./catalog/discoveryEngine";
 import { CatalogRepository } from "./catalog/catalogRepository";
+import { extractDeterministicTropes } from "./catalog/tropes";
 import { CatalogItem } from "./catalog/types";
 import { GeminiDiagnosticInfo, GeminiError, GeminiQuotaExceededError, GeminiTimeoutError, requestGeminiCandidates } from "./gemini";
 import { evaluateSemanticRelevance } from "./relevance";
@@ -74,6 +75,7 @@ export function mapVerifiedItemToCatalogItem(item: VerifiedEntertainmentItem): C
   }
 
   const mediaType = item.mediaType === "MOVIE" ? "MOVIE" : "SERIES";
+  const extractedTropes = extractDeterministicTropes(item.title, item.synopsis, item.genres || []);
 
   return {
     id: item.id,
@@ -94,7 +96,7 @@ export function mapVerifiedItemToCatalogItem(item: VerifiedEntertainmentItem): C
     popularityScore: null,
     posterUrl: item.posterUrl ?? null,
     catalogSource: item.catalogSource,
-    tropeTags: null,
+    tropeTags: extractedTropes.length > 0 ? extractedTropes.join(" ") : null,
     providerUpdatedAt: null,
     indexedAt: Date.now()
   };
@@ -292,7 +294,7 @@ export async function executeDiscoveryPipeline(
 
       const fastPathSource = isFullHighConfidenceDirect
         ? d1HighConfidenceItems
-        : Deduplicator.mergeAndDeduplicate([...d1HighConfidenceItems, ...d1FallbackItems]);
+        : d1FallbackItems;
 
       if (
         startIndex < fastPathSource.length &&
@@ -774,13 +776,16 @@ export async function executeDiscoveryPipeline(
         // Ignore isolated Wikipedia fallback errors
       }
 
-      // Combine all sources: D1 High-Confidence > Live Fallbacks > D1 Broad Fallbacks
-      const mergedFallback = Deduplicator.mergeAndDeduplicate([
-        ...d1HighConfidenceItems,
-        ...fallbackItems,
-        ...wikiFallbackItems,
-        ...d1FallbackItems
-      ]);
+      // Combine all sources preserving D1 composite ranking when no external live items arrived
+      const hasExternalFallbacks = fallbackItems.length > 0 || wikiFallbackItems.length > 0;
+      const mergedFallback = hasExternalFallbacks
+        ? Deduplicator.mergeAndDeduplicate([
+            ...d1HighConfidenceItems,
+            ...fallbackItems,
+            ...wikiFallbackItems,
+            ...d1FallbackItems
+          ])
+        : d1FallbackItems;
 
       if (mergedFallback.length === 0 && (tvmazeError || wikidataError)) {
         throw (tvmazeError || wikidataError);

@@ -350,3 +350,79 @@ export function buildFtsQuery(queryText: string): string {
 
   return queryParts.map(p => `(${p})`).join(" OR ");
 }
+
+function escapeTropeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasTropeWordMatch(text: string, term: string): boolean {
+  const regex = new RegExp(`\\b${escapeTropeRegex(term.toLowerCase())}\\b`, "i");
+  return regex.test(text);
+}
+
+/**
+ * Deterministically extracts canonical TROPE_DICTIONARY tags from title, synopsis, and genres.
+ * Reused across offline ingestion scripts and live D1 background caching.
+ */
+export function extractDeterministicTropes(
+  title: string,
+  synopsis: string | null | undefined,
+  genres: string[] = []
+): string[] {
+  const combinedText = `${title || ""} ${synopsis || ""} ${genres.join(" ")}`.toLowerCase();
+  if (combinedText.trim().length < 10) return [];
+
+  const matchedTags = new Set<string>();
+  const genresLower = genres.map(g => g.toLowerCase());
+
+  for (const [tropeKey, def] of Object.entries(TROPE_DICTIONARY)) {
+    if (hasTropeWordMatch(combinedText, tropeKey)) {
+      if (
+        tropeKey === "family comedy" &&
+        !genresLower.some(g => g.includes("comedy")) &&
+        !hasTropeWordMatch(combinedText, "sitcom")
+      ) {
+        continue;
+      }
+      matchedTags.add(def.canonical);
+      continue;
+    }
+
+    const multiWordHit = def.synonyms.some(syn => syn.includes(" ") && hasTropeWordMatch(combinedText, syn));
+    if (multiWordHit) {
+      if (
+        tropeKey === "time travel" &&
+        !genresLower.some(g => g.includes("sci") || g.includes("fantasy") || g.includes("mystery") || g.includes("supernatural")) &&
+        !hasTropeWordMatch(combinedText, "time travel") &&
+        !hasTropeWordMatch(combinedText, "time loop")
+      ) {
+        continue;
+      }
+      matchedTags.add(def.canonical);
+      continue;
+    }
+
+    const candidateTerms = Array.from(new Set([...def.keywords, ...def.synonyms]));
+    const hits = candidateTerms.filter(t => hasTropeWordMatch(combinedText, t));
+
+    if (tropeKey === "time travel") {
+      const hasTemporalTrigger = hits.some(h =>
+        ["loop", "time loop", "time travel", "timeline", "temporal", "time slip", "dimension"].includes(h)
+      );
+      if (hasTemporalTrigger && hits.length >= 2) {
+        matchedTags.add(def.canonical);
+      }
+    } else if (tropeKey === "family comedy") {
+      const hasComedy =
+        genresLower.some(g => g.includes("comedy")) || hits.includes("comedy") || hits.includes("sitcom");
+      const hasFamily = hits.includes("family") || hits.includes("household");
+      if (hasComedy && hasFamily) {
+        matchedTags.add(def.canonical);
+      }
+    } else if (hits.length >= 2) {
+      matchedTags.add(def.canonical);
+    }
+  }
+
+  return Array.from(matchedTags);
+}

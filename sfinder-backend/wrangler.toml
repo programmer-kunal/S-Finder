@@ -16,3 +16,6 @@ binding = "DB"
 database_name = "sfinder-catalog"
 database_id = "8d61fbac-08ab-404c-a005-27eda4e574ed"
 migrations_dir = "migrations"
+
+[triggers]
+crons = ["0 3 * * SUN"]

@@ -1,5 +1,6 @@
 import { ContentType, SearchMode, VerifiedEntertainmentItem } from "../types";
 import { CatalogRepository } from "./catalogRepository";
+import { analyzeQuery } from "./language";
 import { CatalogItem, CatalogSearchParams, CatalogSearchResult, DatabaseAdapter } from "./types";
 import { TROPE_DICTIONARY, STOP_WORDS } from "./tropes";
 
@@ -37,39 +38,50 @@ export interface BroadDiscoveryResponse {
  * 4. Multi-token significant keyword overlap (>= 2 keywords)
  */
 export function isHighConfidenceD1Match(item: CatalogItem, query: string): boolean {
-  if (item.provider === "CUSTOM" || item.provider === "MANUAL") {
-    return true;
-  }
+  const analysis = analyzeQuery(query);
+  const effectiveQuery =
+    analysis.isHindiOrHinglish || analysis.hasTypoCorrection ? analysis.normalizedQuery : query;
+  const normQuery = effectiveQuery.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
+  const normRawQuery = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
 
-  const normQuery = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
-  if (!normQuery) return false;
+  if (!normQuery && !normRawQuery) return false;
 
   const normTitle = (item.normalizedTitle || item.title || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
 
   // Exact title or prefix title match
-  if (normTitle === normQuery || (normQuery.length >= 3 && normTitle.startsWith(normQuery))) {
+  if (
+    (normRawQuery && (normTitle === normRawQuery || (normRawQuery.length >= 3 && normTitle.startsWith(normRawQuery)))) ||
+    (normQuery && (normTitle === normQuery || (normQuery.length >= 3 && normTitle.startsWith(normQuery))))
+  ) {
     return true;
   }
 
-  // Strong trope match
+  // Strong trope match against normalized multilingual query
   for (const [tropeKey, tropeDef] of Object.entries(TROPE_DICTIONARY)) {
-    const queryMatches = tropeDef.keywords.some(k => normQuery.includes(k)) || normQuery.includes(tropeKey);
+    const queryMatches =
+      tropeDef.keywords.some(k => normQuery.includes(k)) || normQuery.includes(tropeKey);
     if (queryMatches) {
       const itemText = `${item.title} ${item.tropeTags || ""} ${item.synopsis || ""}`.toLowerCase();
-      if (tropeDef.synonyms.some(s => itemText.includes(s)) || (item.tropeTags && item.tropeTags.includes(tropeKey))) {
+      if (
+        tropeDef.synonyms.some(s => itemText.includes(s)) ||
+        (item.tropeTags && item.tropeTags.includes(tropeKey))
+      ) {
         return true;
       }
     }
   }
 
-  // Multi-token significant non-stop word overlap
+  // Multi-token significant non-stop word overlap (including genres & tropes)
   const queryTokens = normQuery.split(/\s+/).filter(t => t.length >= 4 && !STOP_WORDS.has(t));
+  const itemText = `${item.title} ${(item.genres || []).join(" ")} ${item.tropeTags || ""} ${item.synopsis || ""}`.toLowerCase();
   if (queryTokens.length >= 2) {
-    const itemText = `${item.title} ${item.synopsis || ""}`.toLowerCase();
     const matches = queryTokens.filter(t => itemText.includes(t));
     if (matches.length >= 2) {
       return true;
     }
+  } else if (item.provider === "CUSTOM" || item.provider === "MANUAL") {
+    // For single-token curated queries, verify at least one substantive token match
+    return queryTokens.length === 0 || queryTokens.some(t => itemText.includes(t));
   }
 
   return false;
