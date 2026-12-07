@@ -102,6 +102,8 @@ export async function requestGeminiCandidates(options: {
   baseUrl: string;
   timeoutMs: number;
   maxCandidates: number;
+  maxOutputTokens?: number;
+  allowRetry?: boolean;
   fetchFn?: typeof fetch;
   retryDelayMs?: number;
   onDiagnostic?: (info: GeminiDiagnosticInfo) => void;
@@ -118,6 +120,8 @@ export async function requestGeminiCandidates(options: {
     baseUrl,
     timeoutMs,
     maxCandidates,
+    maxOutputTokens = 1200,
+    allowRetry = true,
     fetchFn: customFetch,
     retryDelayMs,
     onDiagnostic
@@ -188,7 +192,7 @@ Output strict JSON conforming to the schema.`;
     ],
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 1200,
+      maxOutputTokens,
       responseMimeType: "application/json",
       responseSchema: CANDIDATE_RESPONSE_SCHEMA,
       thinkingConfig: {
@@ -380,8 +384,8 @@ Output strict JSON conforming to the schema.`;
   const err1 = await parseErrorPayload(resp1);
   const is503 = resp1.status === 503 || err1.errorStatus === "UNAVAILABLE";
 
-  // If not 503: do not retry (e.g. 400 location error, 403, 404, 429 quota)
-  if (!is503) {
+  // If not 503 or retries are disabled for this budget tier: do not retry
+  if (!is503 || !allowRetry) {
     if (onDiagnostic) {
       onDiagnostic({
         durationMs: Date.now() - overallStartTime,

@@ -212,6 +212,16 @@ export async function executeDiscoveryPipeline(
   const requestedPage = Math.max(1, request.page ?? 1);
 
   const startIndex = (requestedPage - 1) * requestedLimit;
+  const queryWords = trimmedQuery.split(/\s+/).filter(w => w.length > 0);
+  const hasNarrativeClause =
+    /\b(where|about|who|whom|whose|jisme|jismein|story|kahani|remember|vaguely|explain|describ)\b/i.test(trimmedQuery) ||
+    /[.?!;]\s+[A-Za-z]/.test(trimmedQuery);
+  const isConversationalHinglish =
+    /\b(mujhe|muje|muze|hume|humko|chahiye|chahye|chahie|batao|dikhao|dikhaye|bataiye|koi|kaisi|lagta|lagti)\b/i.test(trimmedQuery) ||
+    /[\u0900-\u097F]/.test(trimmedQuery);
+  const isShortMoodOrRegionalQuery =
+    queryWords.length <= 5 && !hasNarrativeClause && !isConversationalHinglish;
+
   const normDirectQuery = trimmedQuery
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
@@ -220,6 +230,7 @@ export async function executeDiscoveryPipeline(
 
   // 1b. Stage 1: D1 Custom Catalog First Evaluation
   let d1HighConfidenceItems: VerifiedEntertainmentItem[] = [];
+  let posterVerifiedD1HighConfidence: VerifiedEntertainmentItem[] = [];
   let d1TotalCount = 0;
   let d1FallbackItems: VerifiedEntertainmentItem[] = [];
 
@@ -237,6 +248,9 @@ export async function executeDiscoveryPipeline(
 
       if (d1Result.highConfidenceItems && d1Result.highConfidenceItems.length > 0) {
         d1HighConfidenceItems = d1Result.highConfidenceItems;
+        posterVerifiedD1HighConfidence = d1HighConfidenceItems.filter(
+          item => typeof item.posterUrl === "string" && item.posterUrl.startsWith("https://")
+        );
       }
 
       // Prevent deep pagination (> 500 items) from falling through to external AI/API resolvers
@@ -252,32 +266,40 @@ export async function executeDiscoveryPipeline(
         };
       }
 
-      // Direct title fast-path (< 100ms): trigger if D1 fills the page with high-confidence hits
-      // OR has a verified exact/prefix title match with poster artwork (e.g., "Breaking Bad", "KGF")
+      // Direct title fast-path (< 100ms): trigger if D1 has a verified exact/prefix title match with poster artwork
       const hasExactOrPrefixTitleWithPoster =
         normDirectQuery.length >= 2 &&
-        d1HighConfidenceItems.some(item => {
+        posterVerifiedD1HighConfidence.some(item => {
           const normTitle = item.title
             .toLowerCase()
             .replace(/[^a-z0-9\s]/g, " ")
             .replace(/\s+/g, " ")
             .trim();
-          const isExactOrPrefix =
-            normTitle === normDirectQuery || normTitle.startsWith(normDirectQuery);
-          const hasPoster =
-            typeof item.posterUrl === "string" && item.posterUrl.startsWith("https://");
-          return isExactOrPrefix && hasPoster;
+          return normTitle === normDirectQuery || normTitle.startsWith(normDirectQuery);
         });
 
-      const fastPathSource =
-        d1HighConfidenceItems.length >= cumulativeLimit
-          ? d1HighConfidenceItems
-          : Deduplicator.mergeAndDeduplicate([...d1HighConfidenceItems, ...d1FallbackItems]);
+      const isPage2PlusSatisfied =
+        requestedPage > 1 && d1FallbackItems.length >= cumulativeLimit;
+
+      const isShortMoodFastPath =
+        isShortMoodOrRegionalQuery && posterVerifiedD1HighConfidence.length >= 5;
+
+      const isFullHighConfidenceDirect =
+        isDirectQuery &&
+        !isConversationalHinglish &&
+        !hasNarrativeClause &&
+        d1HighConfidenceItems.length >= cumulativeLimit;
+
+      const fastPathSource = isFullHighConfidenceDirect
+        ? d1HighConfidenceItems
+        : Deduplicator.mergeAndDeduplicate([...d1HighConfidenceItems, ...d1FallbackItems]);
 
       if (
-        isDirectQuery &&
         startIndex < fastPathSource.length &&
-        (d1HighConfidenceItems.length >= cumulativeLimit || hasExactOrPrefixTitleWithPoster)
+        (isPage2PlusSatisfied ||
+          isFullHighConfidenceDirect ||
+          (isDirectQuery && hasExactOrPrefixTitleWithPoster) ||
+          isShortMoodFastPath)
       ) {
         const paged = slicePaginatedResults(
           fastPathSource,
@@ -302,10 +324,20 @@ export async function executeDiscoveryPipeline(
     }
   }
 
-  // 2. Initialize Catalog Resolvers with strict call budgets
+  // Adaptive Gemini & external timeout budgets based on D1 cushion strength
+  const hasStrongD1Cushion = posterVerifiedD1HighConfidence.length >= 3;
+  const adaptiveGeminiTimeoutMs = Math.min(
+    config.geminiTimeoutMs,
+    hasStrongD1Cushion ? 4000 : 9000
+  );
+  const allowGeminiRetry = !hasStrongD1Cushion;
+  const cappedExternalTimeoutMs = Math.min(config.tvMazeTimeoutMs, 4000);
+  const cappedWikiTimeoutMs = Math.min(config.wikipediaTimeoutMs, 4000);
+
+  // 2. Initialize Catalog Resolvers with strict call & timeout budgets
   const tvmazeResolver = new TvMazeResolver(
     config.tvMazeBaseUrl,
-    config.tvMazeTimeoutMs,
+    cappedExternalTimeoutMs,
     config.maxTvMazeCalls,
     config.catalogAttribution,
     fetchFn
@@ -314,7 +346,7 @@ export async function executeDiscoveryPipeline(
   const wikidataMaxCalls = Math.max(8, config.maxCandidates * 2);
   const wikidataResolver = new WikidataResolver(
     "https://www.wikidata.org/w/api.php",
-    config.tvMazeTimeoutMs,
+    cappedExternalTimeoutMs,
     wikidataMaxCalls,
     "Data provided by Wikidata (CC0)",
     fetchFn
@@ -322,7 +354,7 @@ export async function executeDiscoveryPipeline(
 
   const wikipediaResolver = new WikipediaResolver(
     config.wikipediaBaseUrl,
-    config.wikipediaTimeoutMs,
+    cappedWikiTimeoutMs,
     config.maxWikipediaCalls,
     config.wikipediaAttribution,
     fetchFn
@@ -401,8 +433,10 @@ export async function executeDiscoveryPipeline(
         country: request.country,
         model: config.primaryModel,
         baseUrl: config.geminiBaseUrl,
-        timeoutMs: config.geminiTimeoutMs,
+        timeoutMs: adaptiveGeminiTimeoutMs,
         maxCandidates: config.maxCandidates,
+        maxOutputTokens: 800,
+        allowRetry: allowGeminiRetry,
         fetchFn,
         retryDelayMs: isNaN(retryDelayMs as number) ? undefined : retryDelayMs,
         onDiagnostic: (info) => {
@@ -712,10 +746,14 @@ export async function executeDiscoveryPipeline(
       try {
         if (wikipediaResolver.getCallCount() < 4) {
           const wikiStart = Date.now();
-          const wikiSearchResults = await wikipediaResolver.search(trimmedQuery, 4);
-          for (const res of wikiSearchResults) {
-            const summary = await wikipediaResolver.fetchPageSummary(res.title);
-            if (summary && wikipediaResolver.isEntertainmentPage(summary)) {
+          const wikiSearchResults = await wikipediaResolver.search(trimmedQuery, 3);
+          const summaryOutcomes = await Promise.allSettled(
+            wikiSearchResults.slice(0, 3).map(res => wikipediaResolver.fetchPageSummary(res.title))
+          );
+          for (const outcome of summaryOutcomes) {
+            if (outcome.status !== "fulfilled" || !outcome.value) continue;
+            const summary = outcome.value;
+            if (wikipediaResolver.isEntertainmentPage(summary)) {
               const mediaType = wikipediaResolver.inferMediaType(summary);
               if (contentType === "MOVIE" && mediaType !== "MOVIE") continue;
               if (contentType === "SERIES" && mediaType !== "TV_SERIES") continue;
