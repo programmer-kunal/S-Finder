@@ -75,6 +75,47 @@ export const CANDIDATE_RESPONSE_SCHEMA = {
   }
 };
 
+export const SIMILAR_CANDIDATE_SCHEMA = {
+  type: "ARRAY",
+  description: "List of real, officially released movies or television series similar in tone, pacing, tropes, and audience appeal to the seed title",
+  items: {
+    type: "OBJECT",
+    properties: {
+      canonicalTitle: {
+        type: "STRING",
+        description: "Primary international or standard English title of the similar title (never the seed title itself)"
+      },
+      originalTitle: {
+        type: "STRING",
+        description: "Native title in original script if distinct"
+      },
+      approximateYear: {
+        type: "INTEGER",
+        description: "Release year"
+      },
+      expectedMediaType: {
+        type: "STRING",
+        enum: ["TV_SERIES", "KDRAMA", "TURKISH_DRAMA", "ANIME", "WEB_SERIES", "MOVIE"],
+        description: "Broad category of the show or movie"
+      },
+      confidenceScore: {
+        type: "NUMBER",
+        description: "Similarity confidence between 0.0 and 1.0"
+      },
+      matchReason: {
+        type: "STRING",
+        description: "Concise similarity explanation (max 80 chars) citing shared tone, pacing, or narrative tropes"
+      },
+      searchKeywords: {
+        type: "ARRAY",
+        items: { type: "STRING" },
+        description: "3 to 5 English genre or trope keywords grounding this similarity match"
+      }
+    },
+    required: ["canonicalTitle", "expectedMediaType", "matchReason"]
+  }
+};
+
 export interface GeminiDiagnosticInfo {
   durationMs: number;
   configuredModel: string;
@@ -182,6 +223,156 @@ Never invent fictional shows, movies, or nonexistent titles.
 Keep matchReason concise (under 80 characters).
 Output strict JSON conforming to the schema.`;
 
+  return executeGeminiCandidatePrompt({
+    apiKey,
+    prompt,
+    responseSchema: CANDIDATE_RESPONSE_SCHEMA,
+    queryForSanitization: query,
+    model,
+    baseUrl,
+    timeoutMs,
+    maxCandidates,
+    maxOutputTokens,
+    allowRetry,
+    fetchFn: customFetch,
+    retryDelayMs,
+    onDiagnostic
+  });
+}
+
+/**
+ * Requests verified similarity recommendations from Gemini for S Like (seed title similarity).
+ */
+export async function requestGeminiSimilarCandidates(options: {
+  apiKey: string;
+  seedTitle: string;
+  seedYear?: number | null;
+  seedGenres?: string[];
+  seedSynopsis?: string | null;
+  mediaType?: ContentType;
+  genre?: string;
+  country?: string;
+  model: string;
+  baseUrl: string;
+  timeoutMs: number;
+  maxCandidates: number;
+  maxOutputTokens?: number;
+  allowRetry?: boolean;
+  fetchFn?: typeof fetch;
+  retryDelayMs?: number;
+  onDiagnostic?: (info: GeminiDiagnosticInfo) => void;
+}): Promise<Candidate[]> {
+  const {
+    apiKey,
+    seedTitle,
+    seedYear,
+    seedGenres,
+    seedSynopsis,
+    mediaType = "ALL",
+    genre,
+    country,
+    model,
+    baseUrl,
+    timeoutMs,
+    maxCandidates,
+    maxOutputTokens = 800,
+    allowRetry = true,
+    fetchFn,
+    retryDelayMs,
+    onDiagnostic
+  } = options;
+
+  const constraints: string[] = [];
+  if (mediaType === "SERIES") {
+    constraints.push("STRICT CONTENT-TYPE CONSTRAINT: Return ONLY television series, episodic dramas, web series, or anime series (never feature films).");
+  } else if (mediaType === "MOVIE" || mediaType === "MOVIES") {
+    constraints.push("STRICT CONTENT-TYPE CONSTRAINT: Return ONLY standalone feature films / movies (expectedMediaType: MOVIE).");
+  }
+  if (genre && genre !== "ANY" && genre.trim().length > 0) {
+    constraints.push(`STRICT GENRE CONSTRAINT: Return ONLY titles belonging to '${genre.trim()}'.`);
+  }
+  if (country && country !== "ANY" && country.trim().length > 0) {
+    constraints.push(`STRICT COUNTRY CONSTRAINT: Return ONLY titles originating from '${country.trim()}'.`);
+  }
+
+  const seedContextParts: string[] = [
+    `Seed title: "${seedTitle.trim()}"${seedYear ? ` (${seedYear})` : ""}`
+  ];
+  if (seedGenres && seedGenres.length > 0) {
+    seedContextParts.push(`Genres: ${seedGenres.join(", ")}`);
+  }
+  if (seedSynopsis && seedSynopsis.trim().length > 0) {
+    seedContextParts.push(`Premise: ${seedSynopsis.trim().slice(0, 260)}`);
+  }
+
+  const prompt = `You are S Finder's S Like similarity recommendation engine.
+${seedContextParts.join("\n")}
+${constraints.length > 0 ? `\n${constraints.join("\n")}` : ""}
+
+Recommend up to ${maxCandidates} real, officially released titles that fans of "${seedTitle.trim()}" will love because of closely matching tone, pacing, character dynamics, and narrative tropes.
+STRICT EXCLUSION: NEVER include "${seedTitle.trim()}", direct sequels/prequels with the same name, or other seasons of the seed itself.
+Never invent fictional titles. Keep matchReason concise (under 80 characters) citing shared tone, pacing, or tropes.
+Output strict JSON conforming to the schema.`;
+
+  return executeGeminiCandidatePrompt({
+    apiKey,
+    prompt,
+    responseSchema: SIMILAR_CANDIDATE_SCHEMA,
+    queryForSanitization: seedTitle,
+    model,
+    baseUrl,
+    timeoutMs,
+    maxCandidates,
+    maxOutputTokens,
+    allowRetry,
+    fetchFn,
+    retryDelayMs,
+    onDiagnostic
+  });
+}
+
+async function executeGeminiCandidatePrompt(options: {
+  apiKey: string;
+  prompt: string;
+  responseSchema: unknown;
+  queryForSanitization: string;
+  model: string;
+  baseUrl: string;
+  timeoutMs: number;
+  maxCandidates: number;
+  maxOutputTokens: number;
+  allowRetry: boolean;
+  fetchFn?: typeof fetch;
+  retryDelayMs?: number;
+  onDiagnostic?: (info: GeminiDiagnosticInfo) => void;
+}): Promise<Candidate[]> {
+  const overallStartTime = Date.now();
+  const {
+    apiKey,
+    prompt,
+    responseSchema,
+    queryForSanitization: query,
+    model,
+    baseUrl,
+    timeoutMs,
+    maxCandidates,
+    maxOutputTokens,
+    allowRetry,
+    fetchFn: customFetch,
+    retryDelayMs,
+    onDiagnostic
+  } = options;
+
+  const safeFetch = customFetch
+    ? (input: RequestInfo | URL, init?: RequestInit) => customFetch(input, init)
+    : (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init);
+
+  if (!apiKey || apiKey.trim() === "") {
+    throw new GeminiError("Gemini API key is not configured on the server");
+  }
+
+  const endpoint = `${baseUrl}/models/${model}:generateContent?key=${apiKey}`;
+
   const requestBody = {
     contents: [
       {
@@ -194,7 +385,7 @@ Output strict JSON conforming to the schema.`;
       temperature: 0.2,
       maxOutputTokens,
       responseMimeType: "application/json",
-      responseSchema: CANDIDATE_RESPONSE_SCHEMA,
+      responseSchema,
       thinkingConfig: {
         thinkingLevel: "MINIMAL"
       }

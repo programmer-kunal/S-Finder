@@ -1,3 +1,5 @@
+import { VerifiedEntertainmentItem } from "../types";
+import { Deduplicator } from "../deduplicator";
 import {
   CatalogItem,
   CatalogSearchParams,
@@ -7,7 +9,7 @@ import {
   IngestionBudgetRecord,
   PreparedStatementAdapter
 } from "./types";
-import { buildFtsQuery, extractDecade, isEnemiesToLoversQuery, buildBroadFtsQuery, extractTropeSynonyms, STOP_WORDS } from "./tropes";
+import { buildFtsQuery, extractDecade, isEnemiesToLoversQuery, buildBroadFtsQuery, extractTropeSynonyms, extractDeterministicTropes, STOP_WORDS } from "./tropes";
 import { titleMatchesTypoToken } from "./levenshtein";
 import { analyzeQuery, containsDevanagari } from "./language";
 
@@ -598,6 +600,272 @@ export class CatalogRepository {
       searchMode: "CATALOG_SEARCH",
       disclaimer: "Catalog Search: Data provided by verified catalog index."
     };
+  }
+
+  /**
+   * Resolves a seed CatalogItem in D1 by exact ID or normalized/FTS5 title lookup.
+   */
+  async findSeedItem(params: {
+    seedId?: string;
+    seedTitle?: string;
+    mediaType?: "ALL" | "MOVIE" | "SERIES";
+  }): Promise<CatalogItem | null> {
+    const cleanId = params.seedId?.trim();
+    if (cleanId) {
+      const byId = await this.db
+        .prepare("SELECT * FROM catalog_items WHERE id = ? LIMIT 1;")
+        .bind(cleanId)
+        .first<any>();
+      if (byId) {
+        return rowToCatalogItem(byId);
+      }
+    }
+
+    const cleanTitle = params.seedTitle?.trim();
+    if (!cleanTitle) return null;
+
+    const normTitle = Deduplicator.normalizeTitle(cleanTitle);
+    const mediaFilter =
+      params.mediaType && params.mediaType !== "ALL" ? " AND media_type = ?" : "";
+    const mediaBinds = params.mediaType && params.mediaType !== "ALL" ? [params.mediaType] : [];
+
+    if (normTitle) {
+      const exactRow = await this.db
+        .prepare(
+          `SELECT * FROM catalog_items WHERE normalized_title = ?${mediaFilter} ORDER BY (CASE WHEN provider IN ('CUSTOM', 'MANUAL') THEN 1 ELSE 0 END) DESC, popularity_score DESC, rating DESC LIMIT 1;`
+        )
+        .bind(normTitle, ...mediaBinds)
+        .first<any>();
+      if (exactRow) {
+        return rowToCatalogItem(exactRow);
+      }
+
+      // Acronym-agnostic check (e.g. 'kgf' matching 'kgf chapter 1' or 'k g f')
+      const prefixRow = await this.db
+        .prepare(
+          `SELECT * FROM catalog_items WHERE substr(normalized_title, 1, ?) = ?${mediaFilter} ORDER BY (CASE WHEN provider IN ('CUSTOM', 'MANUAL') THEN 1 ELSE 0 END) DESC, length(normalized_title) ASC, normalized_title ASC, rating DESC LIMIT 1;`
+        )
+        .bind(normTitle.length, normTitle, ...mediaBinds)
+        .first<any>();
+      if (prefixRow) {
+        return rowToCatalogItem(prefixRow);
+      }
+    }
+
+    // FTS5 fallback title lookup
+    const tokens = normTitle.split(/\s+/).filter(t => t.length >= 2);
+    if (tokens.length > 0) {
+      const ftsExpr = tokens.slice(0, 6).map(t => `"${t}"`).join(" AND ");
+      try {
+        const ftsRow = await this.db
+          .prepare(
+            `SELECT c.* FROM catalog_fts f JOIN catalog_items c ON f.rowid = c.item_id WHERE catalog_fts MATCH ?${mediaFilter ? ` AND c.media_type = ?` : ""} ORDER BY (CASE WHEN c.provider IN ('CUSTOM', 'MANUAL') THEN 1 ELSE 0 END) DESC, (-bm25(catalog_fts, 0.0, 10.0, 5.0, 3.0, 2.0, 4.0)) DESC LIMIT 1;`
+          )
+          .bind(ftsExpr, ...mediaBinds)
+          .first<any>();
+        if (ftsRow && Deduplicator.normalizeTitle(ftsRow.title) === normTitle) {
+          return rowToCatalogItem(ftsRow);
+        }
+      } catch {}
+    }
+
+    return null;
+  }
+
+  /**
+   * Finds catalog items similar in tone, tropes, genres, and narrative synopsis to a seed title,
+   * strictly excluding the seed row itself.
+   */
+  async findSimilar(params: {
+    seed?: CatalogItem | null;
+    seedTitle: string;
+    mediaType?: "ALL" | "MOVIE" | "SERIES";
+    genre?: string;
+    country?: string;
+    limit?: number;
+  }): Promise<{
+    items: VerifiedEntertainmentItem[];
+    totalCount: number;
+    posterVerifiedCount: number;
+  }> {
+    const seed = params.seed ?? null;
+    if (!seed) {
+      return { items: [], totalCount: 0, posterVerifiedCount: 0 };
+    }
+    const targetLimit = Math.min(500, Math.max(1, params.limit ?? 20));
+    const seedNormTitle = Deduplicator.normalizeTitle(seed?.title || params.seedTitle);
+
+    const whereClauses: string[] = [];
+    const filterBinds: any[] = [];
+
+    if (seed?.id) {
+      whereClauses.push("c.id != ?");
+      filterBinds.push(seed.id);
+    }
+    if (seedNormTitle) {
+      whereClauses.push("c.normalized_title != ?");
+      filterBinds.push(seedNormTitle);
+    }
+    if (params.mediaType && params.mediaType !== "ALL") {
+      whereClauses.push("c.media_type = ?");
+      filterBinds.push(params.mediaType);
+    }
+    if (params.genre && params.genre !== "ANY") {
+      whereClauses.push("(c.primary_genre = ? OR c.genres_json LIKE ?)");
+      filterBinds.push(params.genre, `%"${params.genre}"%`);
+    }
+    if (params.country && params.country !== "ANY") {
+      whereClauses.push("(c.primary_country = ? OR c.countries_json LIKE ?)");
+      filterBinds.push(params.country, `%"${params.country}"%`);
+    }
+
+    const seedGenres = seed?.genres || [];
+    const seedTropes = seed
+      ? extractDeterministicTropes(seed.title, seed.synopsis, seedGenres)
+      : [];
+    const rawTropeTokens = (seed?.tropeTags || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(t => t.length >= 4 && !STOP_WORDS.has(t));
+
+    const synopsisTokens = (seed?.synopsis || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(t => t.length >= 4 && !STOP_WORDS.has(t));
+
+    const searchTerms = new Set<string>();
+    for (const tr of [...seedTropes, ...rawTropeTokens]) {
+      for (const word of tr.toLowerCase().split(/\s+/)) {
+        if (word.length >= 3 && !STOP_WORDS.has(word)) searchTerms.add(word);
+      }
+    }
+    for (const g of seedGenres) {
+      for (const word of g.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/)) {
+        if (word.length >= 3 && !STOP_WORDS.has(word)) searchTerms.add(word);
+      }
+    }
+    for (const s of synopsisTokens.slice(0, 8)) {
+      searchTerms.add(s);
+    }
+
+    const ftsTokens = Array.from(searchTerms).slice(0, 14);
+    if (ftsTokens.length === 0) {
+      return { items: [], totalCount: 0, posterVerifiedCount: 0 };
+    }
+
+    const ftsQuery = ftsTokens.map(t => `"${t}"`).join(" OR ");
+    const extraWhere = whereClauses.length > 0 ? `AND ${whereClauses.join(" AND ")}` : "";
+
+    const genreBoosts = seedGenres.slice(0, 3);
+    const genreBoostClause =
+      genreBoosts.length > 0
+        ? genreBoosts.map(() => "(CASE WHEN c.genres_json LIKE ? THEN 30.0 ELSE 0.0 END)").join(" + ")
+        : "0.0";
+
+    const tropeBoostTerms = Array.from(new Set([...seedTropes, ...rawTropeTokens])).slice(0, 4);
+    const tropeBoostClause =
+      tropeBoostTerms.length > 0
+        ? tropeBoostTerms
+            .map(() => "(CASE WHEN (c.trope_tags LIKE ? OR c.synopsis LIKE ?) THEN 35.0 ELSE 0.0 END)")
+            .join(" + ")
+        : "0.0";
+
+    const countryBoostClause = seed?.primaryCountry
+      ? "(CASE WHEN c.primary_country = ? OR c.countries_json LIKE ? THEN 20.0 ELSE 0.0 END)"
+      : "0.0";
+
+    const yearBoostClause = seed?.releaseYear
+      ? "(CASE WHEN c.release_year IS NOT NULL AND ABS(c.release_year - ?) <= 10 THEN 12.0 ELSE 0.0 END)"
+      : "0.0";
+
+    const countSql = `
+      SELECT count(*) as total
+      FROM catalog_fts f
+      JOIN catalog_items c ON f.rowid = c.item_id
+      WHERE catalog_fts MATCH ?
+      ${extraWhere};
+    `;
+    const countRes = await this.db
+      .prepare(countSql)
+      .bind(ftsQuery, ...filterBinds)
+      .first<{ total: number }>();
+    const totalCount = countRes?.total ?? 0;
+
+    const searchSql = `
+      SELECT c.*,
+        (${genreBoostClause}) +
+        (${tropeBoostClause}) +
+        ${countryBoostClause} +
+        ${yearBoostClause} +
+        (-bm25(catalog_fts, 0.0, 2.0, 2.0, 4.0, 3.0, 6.0) * 18.0) +
+        (CASE WHEN c.provider IN ('CUSTOM', 'MANUAL') THEN 15.0 ELSE 0.0 END) +
+        (COALESCE(c.rating, 6.0) * 1.5) AS similarity_score
+      FROM catalog_fts f
+      JOIN catalog_items c ON f.rowid = c.item_id
+      WHERE catalog_fts MATCH ?
+      ${extraWhere}
+      ORDER BY similarity_score DESC, c.rating DESC, c.item_id ASC
+      LIMIT ?;
+    `;
+
+    const binds: any[] = [];
+    for (const g of genreBoosts) binds.push(`%${g}%`);
+    for (const tr of tropeBoostTerms) binds.push(`%${tr}%`, `%${tr}%`);
+    if (seed?.primaryCountry) binds.push(seed.primaryCountry, `%${seed.primaryCountry}%`);
+    if (seed?.releaseYear) binds.push(seed.releaseYear);
+    binds.push(ftsQuery, ...filterBinds, Math.min(500, targetLimit + 15));
+
+    const rows = await this.db.prepare(searchSql).bind(...binds).all<any>();
+    const seedDisplayTitle = seed?.title || params.seedTitle.trim();
+    const seedGenresLower = new Set(seedGenres.map(g => g.toLowerCase()));
+    const seedTropeSet = new Set(seedTropes.map(t => t.toLowerCase()));
+
+    const mapped: VerifiedEntertainmentItem[] = [];
+    for (const rawRow of rows.results || []) {
+      const cat = rowToCatalogItem(rawRow);
+      if (Deduplicator.normalizeTitle(cat.title) === seedNormTitle) continue;
+      if (cat.originalTitle && Deduplicator.normalizeTitle(cat.originalTitle) === seedNormTitle) continue;
+
+      const sharedGenres = cat.genres.filter(g => seedGenresLower.has(g.toLowerCase()));
+      const candTropes = extractDeterministicTropes(cat.title, cat.synopsis, cat.genres);
+      const sharedTropes = candTropes.filter(t => seedTropeSet.has(t.toLowerCase()));
+
+      let matchExplanation: string;
+      if (sharedTropes.length > 0 && sharedGenres.length > 0) {
+        matchExplanation = `Similar to ${seedDisplayTitle} — shares ${sharedTropes.slice(0, 2).join(", ")} tropes and ${sharedGenres.slice(0, 2).join(", ")} tone.`;
+      } else if (sharedTropes.length > 0) {
+        matchExplanation = `Similar to ${seedDisplayTitle} — shares ${sharedTropes.slice(0, 2).join(", ")} story tropes.`;
+      } else if (sharedGenres.length > 0) {
+        matchExplanation = `Similar to ${seedDisplayTitle} — shares ${sharedGenres.slice(0, 3).join(", ")} style and pacing.`;
+      } else {
+        matchExplanation = `Similar to ${seedDisplayTitle} — related themes and narrative atmosphere.`;
+      }
+
+      mapped.push({
+        id: cat.id,
+        title: cat.title,
+        originalTitle: cat.originalTitle ?? undefined,
+        releaseYear: cat.releaseYear ?? undefined,
+        mediaType: cat.mediaType === "MOVIE" ? "MOVIE" : "TV_SERIES",
+        genres: cat.genres,
+        originalLanguage: undefined,
+        countryOfOrigin: cat.countries.join(", ") || undefined,
+        countriesOfOrigin: cat.countries.length > 0 ? cat.countries : undefined,
+        rating: cat.rating ?? undefined,
+        synopsis: cat.synopsis || "",
+        posterUrl: cat.posterUrl ?? undefined,
+        matchExplanation,
+        catalogSource: cat.catalogSource
+      });
+    }
+
+    const posterVerifiedCount = mapped.filter(
+      it => typeof it.posterUrl === "string" && it.posterUrl.startsWith("https://")
+    ).length;
+
+    return { items: mapped, totalCount, posterVerifiedCount };
   }
 
   /**

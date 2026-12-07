@@ -123,7 +123,7 @@ export class WikipediaResolver {
       const res = await this.fetchFn(url, {
         headers: {
           "Accept": "application/json",
-          "User-Agent": "SFinder-DiscoveryService/1.0 (entertainment discovery bot)"
+          "User-Agent": "SFinderCatalogBot/1.1 (https://github.com/programmer-kunal/S-Finder)"
         },
         signal: controller.signal
       });
@@ -171,7 +171,7 @@ export class WikipediaResolver {
       const res = await this.fetchFn(url, {
         headers: {
           "Accept": "application/json",
-          "User-Agent": "SFinder-DiscoveryService/1.0 (entertainment discovery bot)"
+          "User-Agent": "SFinderCatalogBot/1.1 (https://github.com/programmer-kunal/S-Finder)"
         },
         signal: controller.signal
       });

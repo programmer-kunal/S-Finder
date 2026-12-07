@@ -29,6 +29,7 @@ import {
   WikidataResolver
 } from "./wikidata";
 import { WikipediaResolver } from "./wikipedia";
+import { detectSimilarityQuery, executeSimilarityPipeline } from "./similar";
 import { Deduplicator } from "./deduplicator";
 
 const COMMON_GENRES = new Set([
@@ -102,9 +103,9 @@ export function mapVerifiedItemToCatalogItem(item: VerifiedEntertainmentItem): C
   };
 }
 
-const MAX_PAGINATION_ITEMS = 500;
+export const MAX_PAGINATION_ITEMS = 500;
 
-function slicePaginatedResults(
+export function slicePaginatedResults(
   allItems: VerifiedEntertainmentItem[],
   requestedPage: number,
   requestedLimit: number,
@@ -124,6 +125,247 @@ function slicePaginatedResults(
   const effectiveCap = Math.min(MAX_PAGINATION_ITEMS, totalCount);
   const hasMore = paged.length > 0 && (startIndex + paged.length < effectiveCap);
   return { items: paged, totalCount, hasMore };
+}
+
+export function scheduleBackgroundCaching(
+  itemsToCache: VerifiedEntertainmentItem[],
+  env: Env,
+  ctx?: ExecutionContext
+): void {
+  if (ctx && typeof ctx.waitUntil === "function" && env.DB && itemsToCache.length > 0) {
+    try {
+      const repo = new CatalogRepository(env.DB);
+      const externalOnly = itemsToCache.filter(
+        it => !it.id.startsWith("tvmaze-") || it.catalogSource.includes("Wikipedia") || it.catalogSource.includes("Wikidata")
+      );
+      if (externalOnly.length > 0) {
+        const catalogItems = externalOnly.map(mapVerifiedItemToCatalogItem);
+        ctx.waitUntil(repo.insertBatch(catalogItems).catch(() => {}));
+      }
+    } catch {}
+  }
+}
+
+export function createExternalResolvers(
+  config: ReturnType<typeof getResolvedConfig>,
+  fetchFn: typeof fetch
+): {
+  tvmazeResolver: TvMazeResolver;
+  wikidataResolver: WikidataResolver;
+  wikipediaResolver: WikipediaResolver;
+} {
+  const cappedExternalTimeoutMs = Math.min(config.tvMazeTimeoutMs, 4000);
+  const cappedWikiTimeoutMs = Math.min(config.wikipediaTimeoutMs, 4000);
+  const wikidataMaxCalls = Math.max(8, config.maxCandidates * 2);
+
+  return {
+    tvmazeResolver: new TvMazeResolver(
+      config.tvMazeBaseUrl,
+      cappedExternalTimeoutMs,
+      config.maxTvMazeCalls,
+      config.catalogAttribution,
+      fetchFn
+    ),
+    wikidataResolver: new WikidataResolver(
+      "https://www.wikidata.org/w/api.php",
+      cappedExternalTimeoutMs,
+      wikidataMaxCalls,
+      "Data provided by Wikidata (CC0)",
+      fetchFn
+    ),
+    wikipediaResolver: new WikipediaResolver(
+      config.wikipediaBaseUrl,
+      cappedWikiTimeoutMs,
+      config.maxWikipediaCalls,
+      config.wikipediaAttribution,
+      fetchFn
+    )
+  };
+}
+
+export async function resolveCandidatesAcrossProviders(params: {
+  candidates: Candidate[];
+  contentType: "ALL" | "MOVIE" | "SERIES";
+  genre?: string;
+  country?: string;
+  config: ReturnType<typeof getResolvedConfig>;
+  tvmazeResolver: TvMazeResolver;
+  wikidataResolver: WikidataResolver;
+  wikipediaResolver: WikipediaResolver;
+  candidateRejections: CandidateRejection[];
+}): Promise<{
+  candidatesToResolve: Candidate[];
+  liveResolvedItems: VerifiedEntertainmentItem[];
+  tvmazeDurationMs?: number;
+  wikidataDurationMs?: number;
+  wikipediaDurationMs?: number;
+  hasResolutionError: boolean;
+}> {
+  const seenCandidateTitles = new Set<string>();
+  const uniqueCandidates: Candidate[] = [];
+  for (const c of params.candidates) {
+    const norm = c.canonicalTitle.toLowerCase().trim().replace(/[^a-z0-9]/g, "");
+    if (!seenCandidateTitles.has(norm)) {
+      seenCandidateTitles.add(norm);
+      uniqueCandidates.push(c);
+    }
+  }
+
+  const candidateBudget = Math.min(
+    params.config.maxCandidates,
+    Math.max(1, params.config.maxTvMazeCalls - 1)
+  );
+  const candidatesToResolve = uniqueCandidates.slice(0, candidateBudget);
+
+  const tvmazeCandidates: Candidate[] = [];
+  const wikidataCandidates: Candidate[] = [];
+  for (const c of candidatesToResolve) {
+    if (params.contentType === "MOVIE") {
+      wikidataCandidates.push({ ...c, expectedMediaType: "MOVIE" });
+    } else if (params.contentType === "SERIES") {
+      tvmazeCandidates.push(c);
+    } else if (c.expectedMediaType === "MOVIE") {
+      wikidataCandidates.push(c);
+    } else {
+      tvmazeCandidates.push(c);
+    }
+  }
+
+  let tvmazeDurationMs: number | undefined;
+  let wikidataDurationMs: number | undefined;
+  let wikipediaDurationMs: number | undefined;
+
+  const [tvmazeResult, wikidataResult, wikipediaResult] = await Promise.allSettled([
+    tvmazeCandidates.length > 0
+      ? (async () => {
+          const start = Date.now();
+          const items = await params.tvmazeResolver.resolveCandidates(
+            tvmazeCandidates,
+            (rejection) => params.candidateRejections.push(rejection),
+            { genre: params.genre, country: params.country }
+          );
+          tvmazeDurationMs = Date.now() - start;
+          return items;
+        })()
+      : Promise.resolve([]),
+    wikidataCandidates.length > 0
+      ? (async () => {
+          const start = Date.now();
+          const items = await params.wikidataResolver.resolveCandidates(
+            wikidataCandidates,
+            (rejection) => params.candidateRejections.push(rejection),
+            { genre: params.genre, country: params.country }
+          );
+          wikidataDurationMs = Date.now() - start;
+          return items;
+        })()
+      : Promise.resolve([]),
+    (async () => {
+      const start = Date.now();
+      const settled = await Promise.allSettled(
+        candidatesToResolve.slice(0, 3).map(c =>
+          params.wikipediaResolver.resolveCandidate(c, c.matchReason)
+        )
+      );
+      const wikiItems: VerifiedEntertainmentItem[] = [];
+      for (const outcome of settled) {
+        if (outcome.status === "fulfilled" && outcome.value) {
+          wikiItems.push(outcome.value);
+        }
+      }
+      wikipediaDurationMs = Date.now() - start;
+      return wikiItems;
+    })()
+  ]);
+
+  const hasResolutionError =
+    tvmazeResult.status === "rejected" || wikidataResult.status === "rejected";
+  const tvmazeResolved = tvmazeResult.status === "fulfilled" ? tvmazeResult.value : [];
+  const wikidataResolved = wikidataResult.status === "fulfilled" ? wikidataResult.value : [];
+  const wikipediaResolved = wikipediaResult.status === "fulfilled" ? wikipediaResult.value : [];
+
+  return {
+    candidatesToResolve,
+    liveResolvedItems: [...tvmazeResolved, ...wikidataResolved, ...wikipediaResolved],
+    tvmazeDurationMs,
+    wikidataDurationMs,
+    wikipediaDurationMs,
+    hasResolutionError
+  };
+}
+
+export function classifyGeminiFailure(
+  error: any,
+  geminiDiagInfo?: GeminiDiagnosticInfo
+): {
+  geminiTimedOut: boolean;
+  diagnosticStage: DiagnosticStage;
+  failureReason: string;
+} {
+  if (error instanceof GeminiTimeoutError || error?.name === "AbortError") {
+    return {
+      geminiTimedOut: true,
+      diagnosticStage: "GEMINI_TIMEOUT",
+      failureReason: "Gemini request timed out."
+    };
+  }
+
+  const httpStatus = geminiDiagInfo?.httpStatus ?? (error instanceof GeminiError ? error.statusCode : undefined);
+  const errorStatus = geminiDiagInfo?.errorStatus ?? (error instanceof GeminiError ? error.errorStatus : undefined);
+  const errorMsg = geminiDiagInfo?.errorMessage ?? (error instanceof GeminiError ? error.message : undefined);
+
+  const isLocationError =
+    (errorStatus === "FAILED_PRECONDITION" || httpStatus === 400) &&
+    typeof errorMsg === "string" &&
+    (errorMsg.includes("User location is not supported") || errorMsg.includes("location is not supported"));
+
+  if (isLocationError) {
+    return {
+      geminiTimedOut: false,
+      diagnosticStage: "GEMINI_LOCATION_UNSUPPORTED",
+      failureReason: "Gemini user location unsupported."
+    };
+  }
+  if (httpStatus === 404 || errorStatus === "NOT_FOUND") {
+    return {
+      geminiTimedOut: false,
+      diagnosticStage: "GEMINI_MODEL_NOT_FOUND",
+      failureReason: "Gemini model not found."
+    };
+  }
+  if (httpStatus === 403 || errorStatus === "PERMISSION_DENIED") {
+    return {
+      geminiTimedOut: false,
+      diagnosticStage: "GEMINI_PERMISSION_DENIED",
+      failureReason: "Gemini permission denied."
+    };
+  }
+  if (httpStatus === 429 || errorStatus === "RESOURCE_EXHAUSTED" || error instanceof GeminiQuotaExceededError) {
+    return {
+      geminiTimedOut: false,
+      diagnosticStage: "GEMINI_QUOTA_EXCEEDED",
+      failureReason: "Gemini quota exceeded."
+    };
+  }
+  if (httpStatus === 400 || errorStatus === "INVALID_ARGUMENT") {
+    return {
+      geminiTimedOut: false,
+      diagnosticStage: "GEMINI_INVALID_ARGUMENT",
+      failureReason: "Gemini invalid argument."
+    };
+  }
+  if (httpStatus === 503 || errorStatus === "UNAVAILABLE") {
+    return {
+      geminiTimedOut: false,
+      diagnosticStage: "GEMINI_UPSTREAM_UNAVAILABLE",
+      failureReason: "Gemini upstream 503 unavailable."
+    };
+  }
+  return {
+    geminiTimedOut: false,
+    diagnosticStage: "GEMINI_UPSTREAM_ERROR",
+    failureReason: "Gemini request failed."
+  };
 }
 
 /**
@@ -212,6 +454,28 @@ export async function executeDiscoveryPipeline(
   const isDirectQuery = isDirectCatalogQuery(trimmedQuery);
   const requestedLimit = Math.min(100, Math.max(1, request.limit ?? 20));
   const requestedPage = Math.max(1, request.page ?? 1);
+
+  // Automatic Similarity Routing ("movies like X", "KGF jaisi movie", "shows similar to Y", etc.)
+  const similarityIntent = detectSimilarityQuery(trimmedQuery);
+  if (similarityIntent) {
+    return executeSimilarityPipeline(
+      {
+        seedTitle: similarityIntent.seedTitle,
+        query: trimmedQuery,
+        contentType:
+          similarityIntent.inferredMediaType && contentType === "ALL"
+            ? similarityIntent.inferredMediaType
+            : contentType,
+        genre: request.genre,
+        country: request.country,
+        limit: requestedLimit,
+        page: requestedPage
+      },
+      env,
+      fetchFn,
+      ctx
+    );
+  }
 
   const startIndex = (requestedPage - 1) * requestedLimit;
   const queryWords = trimmedQuery.split(/\s+/).filter(w => w.length > 0);
@@ -334,32 +598,9 @@ export async function executeDiscoveryPipeline(
     hasStrongD1Cushion ? 4000 : 9000
   );
   const allowGeminiRetry = !hasStrongD1Cushion;
-  const cappedExternalTimeoutMs = Math.min(config.tvMazeTimeoutMs, 4000);
-  const cappedWikiTimeoutMs = Math.min(config.wikipediaTimeoutMs, 4000);
-
   // 2. Initialize Catalog Resolvers with strict call & timeout budgets
-  const tvmazeResolver = new TvMazeResolver(
-    config.tvMazeBaseUrl,
-    cappedExternalTimeoutMs,
-    config.maxTvMazeCalls,
-    config.catalogAttribution,
-    fetchFn
-  );
-
-  const wikidataMaxCalls = Math.max(8, config.maxCandidates * 2);
-  const wikidataResolver = new WikidataResolver(
-    "https://www.wikidata.org/w/api.php",
-    cappedExternalTimeoutMs,
-    wikidataMaxCalls,
-    "Data provided by Wikidata (CC0)",
-    fetchFn
-  );
-
-  const wikipediaResolver = new WikipediaResolver(
-    config.wikipediaBaseUrl,
-    cappedWikiTimeoutMs,
-    config.maxWikipediaCalls,
-    config.wikipediaAttribution,
+  const { tvmazeResolver, wikidataResolver, wikipediaResolver } = createExternalResolvers(
+    config,
     fetchFn
   );
 
@@ -411,16 +652,7 @@ export async function executeDiscoveryPipeline(
 
   // Helper for background caching
   function triggerBackgroundCaching(itemsToCache: VerifiedEntertainmentItem[]) {
-    if (ctx && typeof ctx.waitUntil === "function" && env.DB && itemsToCache.length > 0) {
-      try {
-        const repo = new CatalogRepository(env.DB);
-        const externalOnly = itemsToCache.filter(it => !it.id.startsWith("tvmaze-") || it.catalogSource.includes("Wikipedia") || it.catalogSource.includes("Wikidata"));
-        if (externalOnly.length > 0) {
-          const catalogItems = externalOnly.map(mapVerifiedItemToCatalogItem);
-          ctx.waitUntil(repo.insertBatch(catalogItems).catch(() => {}));
-        }
-      } catch {}
-    }
+    scheduleBackgroundCaching(itemsToCache, env, ctx);
   }
 
   // 3. Attempt AI-Assisted Context Discovery if Gemini API key exists
@@ -452,97 +684,26 @@ export async function executeDiscoveryPipeline(
       } else if (candidates.length === 0) {
         diagnosticStage = "GEMINI_ZERO_CANDIDATES";
       } else {
-        // Deduplicate candidates by normalized title
-        const seenCandidateTitles = new Set<string>();
-        const uniqueCandidates: Candidate[] = [];
-        for (const c of candidates) {
-          const norm = c.canonicalTitle.toLowerCase().trim().replace(/[^a-z0-9]/g, "");
-          if (!seenCandidateTitles.has(norm)) {
-            seenCandidateTitles.add(norm);
-            uniqueCandidates.push(c);
-          }
-        }
-
-        // Bound candidate resolution budget
-        const candidateBudget = Math.min(
-          config.maxCandidates,
-          Math.max(1, config.maxTvMazeCalls - 1)
-        );
-        const candidatesToResolve = uniqueCandidates.slice(0, candidateBudget);
-
-        const tvmazeCandidates: Candidate[] = [];
-        const wikidataCandidates: Candidate[] = [];
-
-        for (const c of candidatesToResolve) {
-          if (contentType === "MOVIE") {
-            wikidataCandidates.push({ ...c, expectedMediaType: "MOVIE" });
-          } else if (contentType === "SERIES") {
-            tvmazeCandidates.push(c);
-          } else {
-            // "ALL"
-            if (c.expectedMediaType === "MOVIE") {
-              wikidataCandidates.push(c);
-            } else {
-              tvmazeCandidates.push(c);
-            }
-          }
-        }
-
         try {
-          // Parallel federation across TVmaze, Wikidata, and Wikipedia using Promise.allSettled
-          const [tvmazeResult, wikidataResult, wikipediaResult] = await Promise.allSettled([
-            tvmazeCandidates.length > 0
-              ? (async () => {
-                  const start = Date.now();
-                  const items = await tvmazeResolver.resolveCandidates(
-                    tvmazeCandidates,
-                    (rejection) => candidateRejections.push(rejection),
-                    { genre: request.genre, country: request.country }
-                  );
-                  tvmazeDurationMs = Date.now() - start;
-                  return items;
-                })()
-              : Promise.resolve([]),
-            wikidataCandidates.length > 0
-              ? (async () => {
-                  const start = Date.now();
-                  const items = await wikidataResolver.resolveCandidates(
-                    wikidataCandidates,
-                    (rejection) => candidateRejections.push(rejection),
-                    { genre: request.genre, country: request.country }
-                  );
-                  wikidataDurationMs = Date.now() - start;
-                  return items;
-                })()
-              : Promise.resolve([]),
-            (async () => {
-              const start = Date.now();
-              // Query top 3 Wikipedia candidates concurrently instead of serially
-              const settled = await Promise.allSettled(
-                candidatesToResolve.slice(0, 3).map(c =>
-                  wikipediaResolver.resolveCandidate(c, c.matchReason)
-                )
-              );
-              const wikiItems: VerifiedEntertainmentItem[] = [];
-              for (const outcome of settled) {
-                if (outcome.status === "fulfilled" && outcome.value) {
-                  wikiItems.push(outcome.value);
-                }
-              }
-              wikipediaDurationMs = Date.now() - start;
-              return wikiItems;
-            })()
-          ]);
-
-          if (tvmazeResult.status === "rejected" || wikidataResult.status === "rejected") {
+          const resolved = await resolveCandidatesAcrossProviders({
+            candidates,
+            contentType,
+            genre: request.genre,
+            country: request.country,
+            config,
+            tvmazeResolver,
+            wikidataResolver,
+            wikipediaResolver,
+            candidateRejections
+          });
+          const candidatesToResolve = resolved.candidatesToResolve;
+          const liveResolvedItems = resolved.liveResolvedItems;
+          tvmazeDurationMs = resolved.tvmazeDurationMs;
+          wikidataDurationMs = resolved.wikidataDurationMs;
+          wikipediaDurationMs = resolved.wikipediaDurationMs;
+          if (resolved.hasResolutionError) {
             diagnosticStage = "CATALOG_RESOLUTION_ERROR";
           }
-
-          const tvmazeResolved = tvmazeResult.status === "fulfilled" ? tvmazeResult.value : [];
-          const wikidataResolved = wikidataResult.status === "fulfilled" ? wikidataResult.value : [];
-          const wikipediaResolved = wikipediaResult.status === "fulfilled" ? wikipediaResult.value : [];
-
-          const liveResolvedItems = [...tvmazeResolved, ...wikidataResolved, ...wikipediaResolved];
 
           const relevanceStartTime = Date.now();
           const candidateMap = new Map<string, Candidate>();
@@ -606,43 +767,10 @@ export async function executeDiscoveryPipeline(
       }
     } catch (error: any) {
       geminiFailed = true;
-      if (error instanceof GeminiTimeoutError || error?.name === "AbortError") {
-        geminiTimedOut = true;
-        diagnosticStage = "GEMINI_TIMEOUT";
-        failureReason = "Gemini request timed out.";
-      } else {
-        const httpStatus = geminiDiagInfo?.httpStatus ?? (error instanceof GeminiError ? error.statusCode : undefined);
-        const errorStatus = geminiDiagInfo?.errorStatus ?? (error instanceof GeminiError ? error.errorStatus : undefined);
-        const errorMsg = geminiDiagInfo?.errorMessage ?? (error instanceof GeminiError ? error.message : undefined);
-
-        const isLocationError =
-          (errorStatus === "FAILED_PRECONDITION" || httpStatus === 400) &&
-          typeof errorMsg === "string" &&
-          (errorMsg.includes("User location is not supported") || errorMsg.includes("location is not supported"));
-
-        if (isLocationError) {
-          diagnosticStage = "GEMINI_LOCATION_UNSUPPORTED";
-          failureReason = "Gemini user location unsupported.";
-        } else if (httpStatus === 404 || errorStatus === "NOT_FOUND") {
-          diagnosticStage = "GEMINI_MODEL_NOT_FOUND";
-          failureReason = "Gemini model not found.";
-        } else if (httpStatus === 403 || errorStatus === "PERMISSION_DENIED") {
-          diagnosticStage = "GEMINI_PERMISSION_DENIED";
-          failureReason = "Gemini permission denied.";
-        } else if (httpStatus === 429 || errorStatus === "RESOURCE_EXHAUSTED" || error instanceof GeminiQuotaExceededError) {
-          diagnosticStage = "GEMINI_QUOTA_EXCEEDED";
-          failureReason = "Gemini quota exceeded.";
-        } else if (httpStatus === 400 || errorStatus === "INVALID_ARGUMENT") {
-          diagnosticStage = "GEMINI_INVALID_ARGUMENT";
-          failureReason = "Gemini invalid argument.";
-        } else if (httpStatus === 503 || errorStatus === "UNAVAILABLE") {
-          diagnosticStage = "GEMINI_UPSTREAM_UNAVAILABLE";
-          failureReason = "Gemini upstream 503 unavailable.";
-        } else {
-          diagnosticStage = "GEMINI_UPSTREAM_ERROR";
-          failureReason = "Gemini request failed.";
-        }
-      }
+      const classified = classifyGeminiFailure(error, geminiDiagInfo);
+      geminiTimedOut = classified.geminiTimedOut;
+      diagnosticStage = classified.diagnosticStage;
+      failureReason = classified.failureReason;
     }
   }
 

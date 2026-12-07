@@ -68,6 +68,32 @@ export interface DiscoverResponse {
   diagnostic?: PipelineDiagnostic;
 }
 
+export interface SimilarSeedInfo {
+  id: string;
+  title: string;
+  releaseYear?: number | null;
+  mediaType: string;
+  posterUrl?: string | null;
+  genres: string[];
+}
+
+export interface SimilarRequest {
+  seedId?: string;
+  seedTitle?: string;
+  query?: string;
+  mediaType?: ContentType;
+  contentType?: ContentType;
+  genre?: string;
+  country?: string;
+  page?: number;
+  limit?: number;
+  clientVersion?: string;
+}
+
+export interface SimilarResponse extends DiscoverResponse {
+  seed?: SimilarSeedInfo;
+}
+
 export interface ExecutionContext {
   waitUntil(promise: Promise<any>): void;
 }

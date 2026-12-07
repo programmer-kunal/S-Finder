@@ -1,8 +1,18 @@
 import { readLimitedBodyText } from "./bodyReader";
 import { BoundedIngestionRunner, BoundedRunnerResult } from "./catalog/boundedRunner";
 import { executeDiscoveryPipeline } from "./pipeline";
+import { executeSimilarityPipeline } from "./similar";
 import { extractTrustedClientIp, InMemoryRateLimiter } from "./rateLimit";
-import { DiscoverRequest, Env, ExecutionContext } from "./types";
+import {
+  DiscoverRequest,
+  DiscoverResponse,
+  Env,
+  ExecutionContext,
+  SimilarRequest
+} from "./types";
+
+// Versioned internal cache key namespace ensures deployments invalidate stale caches
+const CACHE_NAMESPACE = "v5cc";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -13,6 +23,162 @@ const CORS_HEADERS = {
 
 // Location-local opportunistic rate limiter (15 requests per 60 seconds per IP)
 export const globalRateLimiter = new InMemoryRateLimiter(60_000, 15);
+
+async function handleValidatedPostJson<TReq, TRes extends DiscoverResponse>(params: {
+  request: Request;
+  env: Env;
+  ctx?: ExecutionContext;
+  buildCacheUrl: (body: TReq) => string;
+  runPipeline: (body: TReq) => Promise<TRes>;
+  errorQueryPreview: (body?: TReq) => string;
+}): Promise<Response> {
+  const { request, env, ctx } = params;
+  if (request.method !== "POST") {
+    return new Response(
+      JSON.stringify({ error: "Method not allowed. Use POST." }),
+      { status: 405, headers: CORS_HEADERS }
+    );
+  }
+
+  const clientIp = extractTrustedClientIp(request);
+  const rateCheck = globalRateLimiter.check(clientIp);
+  if (!rateCheck.allowed) {
+    return new Response(
+      JSON.stringify({
+        mode: "ERROR",
+        query: "",
+        resolvedCount: 0,
+        items: [],
+        disclaimer: "Rate limit exceeded. Please wait a moment before sending more requests.",
+        fallbackUsed: false,
+        error: "Too many requests. Rate limit is 15 requests per minute."
+      }),
+      {
+        status: 429,
+        headers: {
+          ...CORS_HEADERS,
+          "Retry-After": String(rateCheck.resetInSec),
+          "X-RateLimit-Limit": "15",
+          "X-RateLimit-Remaining": "0"
+        }
+      }
+    );
+  }
+
+  const bodyResult = await readLimitedBodyText(request, 10240);
+  if (bodyResult.error === "TOO_LARGE") {
+    return new Response(
+      JSON.stringify({
+        mode: "ERROR",
+        query: "",
+        resolvedCount: 0,
+        items: [],
+        disclaimer: "Payload exceeds 10KB size limit.",
+        fallbackUsed: false,
+        error: "Payload too large: maximum 10KB supported."
+      }),
+      { status: 413, headers: CORS_HEADERS }
+    );
+  }
+
+  if (bodyResult.error === "READ_ERROR") {
+    return new Response(
+      JSON.stringify({
+        mode: "ERROR",
+        query: "",
+        resolvedCount: 0,
+        items: [],
+        disclaimer: "Failed to read request body.",
+        fallbackUsed: false,
+        error: "Malformed request stream"
+      }),
+      { status: 400, headers: CORS_HEADERS }
+    );
+  }
+
+  let body: TReq;
+  try {
+    body = JSON.parse(bodyResult.text) as TReq;
+  } catch {
+    return new Response(
+      JSON.stringify({
+        mode: "ERROR",
+        query: "",
+        resolvedCount: 0,
+        items: [],
+        disclaimer: "Invalid JSON payload in request body.",
+        fallbackUsed: false,
+        error: "Malformed JSON"
+      }),
+      { status: 400, headers: CORS_HEADERS }
+    );
+  }
+
+  let cacheKey: Request | null = null;
+  let cache: Cache | null = null;
+
+  try {
+    if (typeof caches !== "undefined" && (caches as any).default) {
+      cache = (caches as any).default as Cache;
+      cacheKey = new Request(params.buildCacheUrl(body), { method: "GET" });
+      const cachedResponse = await cache.match(cacheKey);
+      if (cachedResponse) {
+        return new Response(cachedResponse.body, {
+          status: 200,
+          headers: {
+            ...CORS_HEADERS,
+            "X-SFinder-Cache": "HIT"
+          }
+        });
+      }
+    }
+  } catch {
+    // Cache failures must never break discovery
+  }
+
+  try {
+    const result = await params.runPipeline(body);
+    const responsePayload = JSON.stringify(result);
+    const response = new Response(responsePayload, {
+      status: result.mode === "ERROR" ? 400 : 200,
+      headers: {
+        ...CORS_HEADERS,
+        "X-SFinder-Cache": "MISS",
+        "X-RateLimit-Limit": "15",
+        "X-RateLimit-Remaining": String(rateCheck.remaining)
+      }
+    });
+
+    if (cache && cacheKey && result.mode !== "ERROR" && !result.fallbackUsed && result.items.length > 0) {
+      const cacheTtl = parseInt(env.CACHE_TTL_SECONDS || "86400", 10);
+      const cacheableResponse = new Response(responsePayload, {
+        status: 200,
+        headers: {
+          ...CORS_HEADERS,
+          "Cache-Control": `public, max-age=${cacheTtl}`
+        }
+      });
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(cache.put(cacheKey, cacheableResponse));
+      }
+    }
+
+    return response;
+  } catch {
+    return new Response(
+      JSON.stringify({
+        mode: "ERROR",
+        query: params.errorQueryPreview(body),
+        resolvedCount: 0,
+        items: [],
+        disclaimer: "An unexpected server error occurred. Please try again.",
+        fallbackUsed: false,
+        error: "Internal server error"
+      }),
+      { status: 500, headers: CORS_HEADERS }
+    );
+  }
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
@@ -58,167 +224,38 @@ export default {
       );
     }
 
-    // 4. Main Discovery Endpoint
+    // 4. Main Discovery & Similarity Endpoints
     if (url.pathname === "/api/v1/discover") {
-      if (request.method !== "POST") {
-        return new Response(
-          JSON.stringify({ error: "Method not allowed. Use POST." }),
-          { status: 405, headers: CORS_HEADERS }
-        );
-      }
-
-      // Best-effort rate limiting using trusted client IP
-      const clientIp = extractTrustedClientIp(request);
-      const rateCheck = globalRateLimiter.check(clientIp);
-      if (!rateCheck.allowed) {
-        return new Response(
-          JSON.stringify({
-            mode: "ERROR",
-            query: "",
-            resolvedCount: 0,
-            items: [],
-            disclaimer: "Rate limit exceeded. Please wait a moment before sending more requests.",
-            fallbackUsed: false,
-            error: "Too many requests. Rate limit is 15 requests per minute."
-          }),
-          {
-            status: 429,
-            headers: {
-              ...CORS_HEADERS,
-              "Retry-After": String(rateCheck.resetInSec),
-              "X-RateLimit-Limit": "15",
-              "X-RateLimit-Remaining": "0"
-            }
-          }
-        );
-      }
-
-      // Enforce actual maximum body size (10 KB max) before JSON parsing
-      const bodyResult = await readLimitedBodyText(request, 10240);
-      if (bodyResult.error === "TOO_LARGE") {
-        return new Response(
-          JSON.stringify({
-            mode: "ERROR",
-            query: "",
-            resolvedCount: 0,
-            items: [],
-            disclaimer: "Payload exceeds 10KB size limit.",
-            fallbackUsed: false,
-            error: "Payload too large: maximum 10KB supported."
-          }),
-          { status: 413, headers: CORS_HEADERS }
-        );
-      }
-
-      if (bodyResult.error === "READ_ERROR") {
-        return new Response(
-          JSON.stringify({
-            mode: "ERROR",
-            query: "",
-            resolvedCount: 0,
-            items: [],
-            disclaimer: "Failed to read request body.",
-            fallbackUsed: false,
-            error: "Malformed request stream"
-          }),
-          { status: 400, headers: CORS_HEADERS }
-        );
-      }
-
-      let body: DiscoverRequest;
-      try {
-        body = JSON.parse(bodyResult.text) as DiscoverRequest;
-      } catch {
-        return new Response(
-          JSON.stringify({
-            mode: "ERROR",
-            query: "",
-            resolvedCount: 0,
-            items: [],
-            disclaimer: "Invalid JSON payload in request body.",
-            fallbackUsed: false,
-            error: "Malformed JSON"
-          }),
-          { status: 400, headers: CORS_HEADERS }
-        );
-      }
-
-      // Opportunistic Edge Caching
-      let cacheKey: Request | null = null;
-      let cache: Cache | null = null;
-
-      try {
-        if (typeof caches !== "undefined" && (caches as any).default) {
-          cache = (caches as any).default as Cache;
+      return handleValidatedPostJson<DiscoverRequest, DiscoverResponse>({
+        request,
+        env,
+        ctx,
+        buildCacheUrl: (body) => {
           const page = body.page || 1;
           const limit = body.limit || 20;
-          // Versioned internal cache key namespace ensures deployments invalidate stale caches
-          const CACHE_NAMESPACE = "v5cb";
           const normalized = `${CACHE_NAMESPACE}:${body.contentType || body.category || "ALL"}:${body.genre || "ANY"}:${body.country || "ANY"}:p${page}:l${limit}:${(body.query || "").trim().toLowerCase()}`;
-          cacheKey = new Request(`https://cache.sfinder.internal/discover?k=${encodeURIComponent(normalized)}`, {
-            method: "GET"
-          });
+          return `https://cache.sfinder.internal/discover?k=${encodeURIComponent(normalized)}`;
+        },
+        runPipeline: (body) => executeDiscoveryPipeline(body, env, fetch, ctx),
+        errorQueryPreview: (body) => (body?.query ? body.query.substring(0, 50) : "")
+      });
+    }
 
-          const cachedResponse = await cache.match(cacheKey);
-          if (cachedResponse) {
-            return new Response(cachedResponse.body, {
-              status: 200,
-              headers: {
-                ...CORS_HEADERS,
-                "X-SFinder-Cache": "HIT"
-              }
-            });
-          }
-        }
-      } catch {
-        // Cache failures must never break discovery
-      }
-
-      try {
-        const result = await executeDiscoveryPipeline(body, env, fetch, ctx);
-
-        const responsePayload = JSON.stringify(result);
-        const response = new Response(responsePayload, {
-          status: result.mode === "ERROR" ? 400 : 200,
-          headers: {
-            ...CORS_HEADERS,
-            "X-SFinder-Cache": "MISS",
-            "X-RateLimit-Limit": "15",
-            "X-RateLimit-Remaining": String(rateCheck.remaining)
-          }
-        });
-
-        // Store successful non-fallback responses in opportunistic edge cache for 24h
-        if (cache && cacheKey && !result.fallbackUsed && result.items.length > 0) {
-          const cacheTtl = parseInt(env.CACHE_TTL_SECONDS || "86400", 10);
-          const cacheableResponse = new Response(responsePayload, {
-            status: 200,
-            headers: {
-              ...CORS_HEADERS,
-              "Cache-Control": `public, max-age=${cacheTtl}`
-            }
-          });
-          if (ctx && typeof ctx.waitUntil === "function") {
-            ctx.waitUntil(cache.put(cacheKey, cacheableResponse));
-          }
-        }
-
-        return response;
-      } catch {
-        // Ensure no internal details or secret keys are exposed
-        return new Response(
-          JSON.stringify({
-            mode: "ERROR",
-            query: body?.query ? body.query.substring(0, 50) : "",
-            resolvedCount: 0,
-            items: [],
-            disclaimer: "An unexpected server error occurred. Please try again.",
-            fallbackUsed: false,
-            error: "Internal server error"
-          }),
-          { status: 500, headers: CORS_HEADERS }
-        );
-      }
+    if (url.pathname === "/api/v1/similar") {
+      return handleValidatedPostJson<SimilarRequest, DiscoverResponse>({
+        request,
+        env,
+        ctx,
+        buildCacheUrl: (body) => {
+          const page = body.page || 1;
+          const limit = body.limit || 20;
+          const normalized = `${CACHE_NAMESPACE}:similar:${body.mediaType || body.contentType || "ALL"}:${body.genre || "ANY"}:${body.country || "ANY"}:p${page}:l${limit}:id=${(body.seedId || "").trim().toLowerCase()}:t=${(body.seedTitle || "").trim().toLowerCase()}`;
+          return `https://cache.sfinder.internal/similar?k=${encodeURIComponent(normalized)}`;
+        },
+        runPipeline: (body) => executeSimilarityPipeline(body, env, fetch, ctx),
+        errorQueryPreview: (body) =>
+          (body?.seedTitle || body?.seedId || "").substring(0, 50)
+      });
     }
 
     // 5. Unknown routes
