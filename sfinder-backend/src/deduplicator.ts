@@ -3,11 +3,13 @@ import { stripWikipediaTitleSuffix } from "./wikipedia";
 
 export class Deduplicator {
   /**
-   * Normalizes a title by stripping disambiguation tags, punctuation, diacritics, and case.
+   * Normalizes a title by stripping disambiguation tags, collapsing dotted acronyms,
+   * diacritics, punctuation, and case.
    * e.g. "Inception (film)" -> "inception"
-   *      "Dark (TV series)" -> "dark"
+   *      "K.G.F: Chapter 2" -> "kgf chapter 2"
+   *      "Munna Bhai M.B.B.S." -> "munna bhai mbbs"
    *      "Amélie" -> "amelie"
-   *      "Spider-Man: No Way Home" -> "spiderman no way home"
+   *      "Spider-Man: No Way Home" -> "spider man no way home"
    */
   static normalizeTitle(title: string): string {
     if (!title) return "";
@@ -16,6 +18,9 @@ export class Deduplicator {
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
+      .replace(/(^|[^a-z0-9])([a-z](?:\.[a-z])+\.?)(?=$|[^a-z0-9])/g, (_m, prefix, acronym) =>
+        `${prefix}${acronym.replace(/\./g, "")}`
+      )
       .replace(/[^a-z0-9\s]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -89,14 +94,20 @@ export class Deduplicator {
           canonical.rating = current.rating;
         }
 
-        // 3. Enrich countryOfOrigin if missing
+        // 3. Enrich countryOfOrigin and countriesOfOrigin if missing
         if (!canonical.countryOfOrigin && current.countryOfOrigin) {
           canonical.countryOfOrigin = current.countryOfOrigin;
         }
+        if ((!canonical.countriesOfOrigin || canonical.countriesOfOrigin.length === 0) && Array.isArray(current.countriesOfOrigin) && current.countriesOfOrigin.length > 0) {
+          canonical.countriesOfOrigin = [...current.countriesOfOrigin];
+        }
 
-        // 4. Enrich releaseYear if missing
+        // 4. Enrich releaseYear and originalTitle if missing
         if (!canonical.releaseYear && current.releaseYear) {
           canonical.releaseYear = current.releaseYear;
+        }
+        if (!canonical.originalTitle && current.originalTitle) {
+          canonical.originalTitle = current.originalTitle;
         }
 
         // 5. Enrich synopsis if current has a significantly longer or better summary

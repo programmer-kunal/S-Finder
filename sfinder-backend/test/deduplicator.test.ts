@@ -1,7 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
+import fs from "node:fs";
+import path from "node:path";
 import { Deduplicator } from "../src/deduplicator";
+import { executeDiscoveryPipeline } from "../src/pipeline";
 import { VerifiedEntertainmentItem } from "../src/types";
+import { createMemoryDatabase } from "./catalog/sqliteAdapter";
+import { CatalogRepository } from "../src/catalog/catalogRepository";
 
 describe("Canonical Deduplicator Unit Tests", () => {
   it("normalizes titles and strips disambiguation suffixes consistently", () => {
@@ -122,5 +127,207 @@ describe("Canonical Deduplicator Unit Tests", () => {
     assert.strictEqual(result[0].releaseYear, 2019);
     assert.ok(result[0].genres.includes("Comedy"));
     assert.ok(result[0].genres.includes("Thriller"));
+  });
+
+  it("collapses dotted acronyms while keeping distinct words like Dr. No / Mr. Robot separate", () => {
+    assert.strictEqual(Deduplicator.normalizeTitle("K.G.F: Chapter 2"), "kgf chapter 2");
+    assert.strictEqual(Deduplicator.normalizeTitle("KGF: Chapter 2"), "kgf chapter 2");
+    assert.strictEqual(Deduplicator.normalizeTitle("Munna Bhai M.B.B.S."), "munna bhai mbbs");
+    assert.strictEqual(Deduplicator.normalizeTitle("Agents of S.H.I.E.L.D."), "agents of shield");
+    assert.strictEqual(Deduplicator.normalizeTitle("Dr. No"), "dr no");
+    assert.strictEqual(Deduplicator.normalizeTitle("Mr. Robot"), "mr robot");
+
+    const kgfCustom: VerifiedEntertainmentItem = {
+      id: "custom-kgf-2",
+      title: "KGF: Chapter 2",
+      releaseYear: 2022,
+      mediaType: "MOVIE",
+      genres: ["Action", "Crime"],
+      synopsis: "Rocky defends his empire in the Kolar Gold Fields.",
+      posterUrl: "https://example.com/kgf2.jpg",
+      matchExplanation: "Curated title from your personal S Finder collection.",
+      catalogSource: "S Finder Curated Collection"
+    };
+    const kgfWikidata: VerifiedEntertainmentItem = {
+      id: "wikidata-Q63241965",
+      title: "K.G.F: Chapter 2",
+      releaseYear: 2022,
+      mediaType: "MOVIE",
+      genres: ["Thriller"],
+      synopsis: "2022 Indian Kannada-language period action film.",
+      posterUrl: "https://example.com/kgf2-wiki.jpg",
+      rating: 8.3,
+      matchExplanation: "Direct title match.",
+      catalogSource: "Data provided by Wikidata (CC0)"
+    };
+    const kgfOne: VerifiedEntertainmentItem = {
+      id: "custom-kgf-1",
+      title: "KGF: Chapter 1",
+      releaseYear: 2018,
+      mediaType: "MOVIE",
+      genres: ["Action"],
+      synopsis: "Rocky rises from poverty in Mumbai.",
+      posterUrl: "https://example.com/kgf1.jpg",
+      matchExplanation: "Curated title from your personal S Finder collection.",
+      catalogSource: "S Finder Curated Collection"
+    };
+
+    const dedupedKgf = Deduplicator.mergeAndDeduplicate([kgfCustom, kgfOne, kgfWikidata]);
+    assert.strictEqual(dedupedKgf.length, 2, "KGF: Chapter 2 and K.G.F: Chapter 2 must merge; Chapter 1 must remain separate");
+    assert.strictEqual(dedupedKgf[0].id, "custom-kgf-2");
+    assert.strictEqual(dedupedKgf[0].rating, 8.3);
+    assert.ok(dedupedKgf[0].genres.includes("Thriller"));
+    assert.strictEqual(dedupedKgf[1].id, "custom-kgf-1");
+
+    const munnaDotted: VerifiedEntertainmentItem = {
+      id: "custom-mbbs",
+      title: "Munna Bhai M.B.B.S.",
+      releaseYear: 2003,
+      mediaType: "MOVIE",
+      genres: ["Comedy", "Drama"],
+      synopsis: "A goon goes to medical school.",
+      posterUrl: "https://example.com/mbbs.jpg",
+      matchExplanation: "Curated title.",
+      catalogSource: "S Finder Curated Collection"
+    };
+    const munnaPlain: VerifiedEntertainmentItem = {
+      id: "wikidata-mbbs",
+      title: "Munna Bhai MBBS",
+      releaseYear: 2003,
+      mediaType: "MOVIE",
+      genres: ["Musical"],
+      synopsis: "Hindi comedy drama film.",
+      posterUrl: null,
+      matchExplanation: "Direct match.",
+      catalogSource: "Wikidata"
+    };
+    const dedupedMunna = Deduplicator.mergeAndDeduplicate([munnaDotted, munnaPlain]);
+    assert.strictEqual(dedupedMunna.length, 1);
+    assert.strictEqual(dedupedMunna[0].id, "custom-mbbs");
+    assert.ok(dedupedMunna[0].genres.includes("Musical"));
+  });
+
+  it("deduplicates duplicate D1 records (CUSTOM + TVMAZE/WIKIDATA) on D1 fast-path", async () => {
+    const db = createMemoryDatabase();
+    for (const f of [
+      "0001_catalog_schema.sql",
+      "0002_fts_rowid_sync.sql",
+      "0003_explicit_integer_primary_key.sql"
+    ]) {
+      db.rawDb.exec(fs.readFileSync(path.resolve(__dirname, "../migrations", f), "utf8"));
+    }
+
+    const repo = new CatalogRepository(db);
+    await repo.insertBatch([
+      {
+        id: "custom-bb",
+        provider: "CUSTOM",
+        providerId: "bb",
+        mediaType: "SERIES",
+        title: "Breaking Bad",
+        originalTitle: null,
+        normalizedTitle: "breaking bad",
+        releaseYear: 2008,
+        genres: ["Crime", "Drama"],
+        primaryGenre: "Crime",
+        countries: ["United States"],
+        primaryCountry: "United States",
+        synopsis: "Walter White turns to cooking meth after cancer diagnosis.",
+        rating: null,
+        voteCount: null,
+        popularityScore: 99,
+        posterUrl: "https://example.com/bb-custom.jpg",
+        catalogSource: "S Finder Curated Collection",
+        tropeTags: "crime thriller",
+        providerUpdatedAt: null,
+        indexedAt: Date.now()
+      },
+      {
+        id: "tvmaze-169",
+        provider: "TVMAZE",
+        providerId: "169",
+        mediaType: "SERIES",
+        title: "Breaking Bad",
+        originalTitle: null,
+        normalizedTitle: "breaking bad",
+        releaseYear: 2008,
+        genres: ["Thriller"],
+        primaryGenre: "Thriller",
+        countries: ["United States"],
+        primaryCountry: "United States",
+        synopsis: "High school chemistry teacher Walter White partners with Jesse Pinkman.",
+        rating: 9.3,
+        voteCount: 5000,
+        popularityScore: 95,
+        posterUrl: "https://static.tvmaze.com/bb.jpg",
+        catalogSource: "Data provided by TVmaze (CC BY-SA 4.0)",
+        tropeTags: "crime drama",
+        providerUpdatedAt: null,
+        indexedAt: Date.now()
+      },
+      {
+        id: "custom-kgf2",
+        provider: "CUSTOM",
+        providerId: "kgf2",
+        mediaType: "MOVIE",
+        title: "KGF: Chapter 2",
+        originalTitle: null,
+        normalizedTitle: "kgf chapter 2",
+        releaseYear: 2022,
+        genres: ["Action"],
+        primaryGenre: "Action",
+        countries: ["India"],
+        primaryCountry: "India",
+        synopsis: "Rocky defends Kolar Gold Fields.",
+        rating: 8.3,
+        voteCount: null,
+        popularityScore: 99,
+        posterUrl: "https://example.com/kgf2.jpg",
+        catalogSource: "S Finder Curated Collection",
+        tropeTags: "dhamakedar blockbuster",
+        providerUpdatedAt: null,
+        indexedAt: Date.now()
+      },
+      {
+        id: "wikidata-kgf2",
+        provider: "WIKIDATA",
+        providerId: "Q63241965",
+        mediaType: "MOVIE",
+        title: "K.G.F: Chapter 2",
+        originalTitle: null,
+        normalizedTitle: "k g f chapter 2",
+        releaseYear: 2022,
+        genres: ["Thriller"],
+        primaryGenre: "Thriller",
+        countries: ["India"],
+        primaryCountry: "India",
+        synopsis: "2022 Indian Kannada-language period action film and sequel to KGF.",
+        rating: null,
+        voteCount: null,
+        popularityScore: 75,
+        posterUrl: "https://example.com/kgf2-wiki.jpg",
+        catalogSource: "Data provided by Wikidata (CC0)",
+        tropeTags: "action",
+        providerUpdatedAt: null,
+        indexedAt: Date.now()
+      }
+    ]);
+
+    const bbRes = await executeDiscoveryPipeline(
+      { query: "Breaking Bad", contentType: "ALL", page: 1, limit: 10 },
+      { DB: db }
+    );
+    assert.strictEqual(bbRes.items.length, 1, "Expected 1 merged Breaking Bad card on D1 fast-path");
+    assert.strictEqual(bbRes.items[0].id, "custom-bb");
+    assert.strictEqual(bbRes.items[0].rating, 9.3, "Expected TVmaze rating merged into CUSTOM Breaking Bad");
+    assert.ok(bbRes.items[0].genres.includes("Thriller"));
+
+    const kgfRes = await executeDiscoveryPipeline(
+      { query: "KGF", contentType: "ALL", page: 1, limit: 10 },
+      { DB: db }
+    );
+    assert.strictEqual(kgfRes.items.length, 1, "Expected 1 merged KGF: Chapter 2 card");
+    assert.strictEqual(kgfRes.items[0].id, "custom-kgf2");
+    assert.ok(kgfRes.items[0].genres.includes("Thriller"));
   });
 });

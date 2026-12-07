@@ -332,6 +332,6 @@ describe("Phase 3: Worker Optimization, Parallel Resolution, Pagination Cap & Te
     delete (globalThis as any).caches;
 
     assert.strictEqual(cachedUrls.length, 1);
-    assert.ok(decodeURIComponent(cachedUrls[0]).startsWith("https://cache.sfinder.internal/discover?k=v5ca:"));
+    assert.ok(decodeURIComponent(cachedUrls[0]).startsWith("https://cache.sfinder.internal/discover?k=v5cb:"));
   });
 });

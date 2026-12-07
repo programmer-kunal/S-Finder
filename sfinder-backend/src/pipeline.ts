@@ -292,9 +292,10 @@ export async function executeDiscoveryPipeline(
         !hasNarrativeClause &&
         d1HighConfidenceItems.length >= cumulativeLimit;
 
-      const fastPathSource = isFullHighConfidenceDirect
+      const fastPathRaw = isFullHighConfidenceDirect
         ? d1HighConfidenceItems
         : d1FallbackItems;
+      const fastPathSource = Deduplicator.mergeAndDeduplicate(fastPathRaw);
 
       if (
         startIndex < fastPathSource.length &&
@@ -785,7 +786,7 @@ export async function executeDiscoveryPipeline(
             ...wikiFallbackItems,
             ...d1FallbackItems
           ])
-        : d1FallbackItems;
+        : Deduplicator.mergeAndDeduplicate(d1FallbackItems);
 
       if (mergedFallback.length === 0 && (tvmazeError || wikidataError)) {
         throw (tvmazeError || wikidataError);

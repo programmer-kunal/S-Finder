@@ -80,7 +80,7 @@ This repository represents the **v1.1 (VersionCode 2)** production release submi
 | :--- | :--- | :--- |
 | **Android Production AAB** | **`S-Finder-v2.aab` (v1.1)** | **SHA-256:** `1A92FE39235CECB27C05BCE65D2338B52032EFEAADD9A6FBB815B9DF2F57EA33`<br>**Size:** 9,023,157 bytes (8.60 MB)<br>**VersionCode:** `2`, **VersionName:** `"1.1"`, **Package:** `com.kunal.sfinder`<br>**Status:** Signed with production upload key (`sfinder-upload.jks`) & submitted to Google Play Production. |
 | **Android Baseline AAB** | **`S-Finder-v1.aab` (v1.0)** | **SHA-256:** `ED018045A6AAA6DBEF6CADB93A8D29D645557EC69D317763A4970CF1442B51C5`<br>**Size:** 9,022,857 bytes (8.60 MB)<br>**VersionCode:** `1`, **VersionName:** `"1.0"` — Locked archival release baseline. |
-| **Cloudflare Worker** | **Active Version `6609738a`** | **Deployment ID:** `6609738a-4ef4-4b77-8c5e-d8b62fb2bce1`<br>**Cache Namespace:** `v5ca`<br>**Cron Schedule:** `0 3 * * SUN` (weekly bounded freshness)<br>**Base URL:** `https://sfinder-backend.kunalbhai137.workers.dev` |
+| **Cloudflare Worker** | **Active Version `3b8cffcf`** | **Deployment ID:** `3b8cffcf-7227-4cd8-81e4-bd13d02094db`<br>**Cache Namespace:** `v5cb`<br>**Cron Schedule:** `0 3 * * SUN` (weekly bounded freshness)<br>**Base URL:** `https://sfinder-backend.kunalbhai137.workers.dev` |
 | **Cloudflare D1 Database** | **`sfinder-catalog`** | **Database ID:** `8d61fbac-08ab-404c-a005-27eda4e574ed`<br>**Baseline Items:** 6,089 verified records (including 401 2020–2026 titles: 170 movies, 231 series) + automatic auto-trope `ctx.waitUntil` web caching<br>**Data Integrity:** `count_invalid_json = 0` (100% syntactically valid JSON arrays)<br>**Index:** Full FTS5 BM25 rowid-synchronized index. |
 | **Target Physical Devices** | **Xiaomi POCO F6 & Samsung Tab A9** | **Models:** `24069PC21I` (POCO F6) & `SM-X115` (Galaxy Tab A9), **OS:** Android 16 (API 36)<br>**Testing:** Passed on-device instrumentation, full-card UI, pagination, and multilingual live smoke tests. |
 | **Public Privacy Policy** | **GitHub Pages** | **URL:** [`https://programmer-kunal.github.io/S-Finder/privacy/`](https://programmer-kunal.github.io/S-Finder/privacy/)<br>**Source:** `main` branch, `/docs` directory. Mobile-responsive HTML5. |
@@ -110,7 +110,7 @@ This repository represents the **v1.1 (VersionCode 2)** production release submi
   * **TVmaze REST API**: Live television metadata, episode scheduling, and high-resolution posters (CC BY-SA 4.0)
   * **Wikidata Knowledge Graph**: Structured feature-film metadata, release dates, and entities (CC0)
 * **HTTP & Edge Protection**: In-memory sliding-window rate limiter (15 requests/minute per client IP), standard CORS headers, secure header sanitization
-* **Backend Testing**: Node.js test runner with TypeScript execution (**260 passing tests across 46 suites**)
+* **Backend Testing**: Node.js test runner with TypeScript execution (**262 passing tests across 46 suites**)
 
 ### 3. Build & Tooling Systems
 * **Build System**: Gradle `9.3.1` with Kotlin DSL (`build.gradle.kts`) and Gradle Version Catalogs (`libs.versions.toml`)
@@ -469,7 +469,7 @@ Verified on physical hardware (**Xiaomi POCO F6** & **Samsung Galaxy Tab A9**, A
 * `QueryPreservationInstrumentationTest` $\rightarrow$ **PASS** (2.642s) — Verifies un-truncated query submission without comma splitting.
 * `PaginationLoadMoreInstrumentationTest` $\rightarrow$ **PASS** — Verifies "Load More Results" appends new pages in-place while retaining earlier results, renders full `EntertainmentCard` details beyond item #6, and terminates when `hasMore = false`.
 
-### 3. Backend Test Suites (260/260 Passing across 46 Suites)
+### 3. Backend Test Suites (262/262 Passing across 46 Suites)
 ```bash
 cd sfinder-backend && npm test
 ```
@@ -567,7 +567,7 @@ S-Finder/
 │   │       ├── levenshtein.ts                      # Typo tolerance & edit distance
 │   │       ├── tropes.ts                           # Trope extraction & FTS query building
 │   │       └── types.ts                            # Catalog types & DB adapters
-│   └── test/                                       # Backend unit & integration test suites (260 tests)
+│   └── test/                                       # Backend unit & integration test suites (262 tests)
 ├── keystore.properties.example                     # Template for release signing configuration
 ├── .gitignore                                      # Comprehensive security & build exclusions
 ├── build.gradle.kts                                # Root Gradle build script
