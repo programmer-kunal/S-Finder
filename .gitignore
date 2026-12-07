@@ -73,8 +73,10 @@ sfinder-backend/.wrangler/
 !.dev.vars.example
 !keystore.properties.example
 
-# Temporary test scripts and scratch directories
+# Temporary test scripts, ingestion caches, and generated SQL chunks
 scratch/
+sfinder-backend/scripts/.cache/
+sfinder-backend/scripts/chunks/
 temp_req.json
 run_5v.sh
 run_5z.sh
