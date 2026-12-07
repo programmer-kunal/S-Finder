@@ -1,7 +1,7 @@
 export interface CatalogItem {
   itemId?: number;                  // Explicit, permanent SQLite INTEGER PRIMARY KEY
-  id: string;                       // e.g. 'tvmaze-1', 'wikidata-Q25188'
-  provider: "TVMAZE" | "WIKIDATA";
+  id: string;                       // e.g. 'tvmaze-1', 'wikidata-Q25188', 'custom-kgf-chapter-1'
+  provider: "TVMAZE" | "WIKIDATA" | "WIKIPEDIA" | "CUSTOM" | "MANUAL";
   providerId: string;                // e.g. '1', 'Q25188'
   mediaType: "SERIES" | "MOVIE";
   title: string;

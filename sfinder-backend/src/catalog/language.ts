@@ -15,7 +15,7 @@ export interface QueryAnalysis {
 
 // 1. Conversational intent / filler words to strip out
 const HINGLISH_FILLERS = new Set([
-  "mujhe", "muze", "hume", "humko", "ek", "chahiye", "chahye", "chahie", "chahate",
+  "mujhe", "muje", "muze", "hume", "humko", "ek", "chahiye", "chahye", "chahie", "chahate",
   "batao", "dikhao", "dikhaye", "dikhayein", "bataiye", "batao", "btao",
   "koi", "kaisi", "kuch", "kuchh", "wali", "wala", "wale", "waali",
   "hai", "hain", "h", "ho", "ki", "ka", "ke", "k", "ko", "se", "me", "mein", "par", "pe",
@@ -40,6 +40,7 @@ const DEVANAGARI_FILLERS = new Set([
 // 2. Common typo replacements (English and Hinglish)
 const TYPO_MAP: Record<string, string> = {
   "acton": "action",
+  "dhamekdar": "dhamakedar",
   "movi": "movie",
   "romentic": "romantic",
   "romntic": "romantic",

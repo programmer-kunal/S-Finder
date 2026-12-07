@@ -152,7 +152,7 @@ export default {
           const page = body.page || 1;
           const limit = body.limit || 20;
           // Versioned internal cache key namespace ensures deployments invalidate stale caches
-          const CACHE_NAMESPACE = "v5bw";
+          const CACHE_NAMESPACE = "v5bx";
           const normalized = `${CACHE_NAMESPACE}:${body.contentType || body.category || "ALL"}:${body.genre || "ANY"}:${body.country || "ANY"}:p${page}:l${limit}:${(body.query || "").trim().toLowerCase()}`;
           cacheKey = new Request(`https://cache.sfinder.internal/discover?k=${encodeURIComponent(normalized)}`, {
             method: "GET"

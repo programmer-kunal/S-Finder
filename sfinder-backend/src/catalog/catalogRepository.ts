@@ -367,6 +367,7 @@ export class CatalogRepository {
 
       const searchSql = `
         SELECT c.*,
+          (CASE WHEN c.provider IN ('CUSTOM', 'MANUAL') THEN 80.0 ELSE 0.0 END) +
           (CASE WHEN c.normalized_title = ? THEN 100.0
                 WHEN ? > 0 AND c.normalized_title != '' AND substr(c.normalized_title, 1, ?) = ? THEN 40.0
                 ELSE 0.0 END) +
@@ -543,7 +544,7 @@ export class CatalogRepository {
       SELECT c.*
       FROM catalog_items c
       ${fallbackWhere}
-      ORDER BY c.rating DESC, c.id ASC
+      ORDER BY (CASE WHEN c.provider IN ('CUSTOM', 'MANUAL') THEN 1 ELSE 0 END) DESC, c.rating DESC, c.id ASC
       LIMIT ? OFFSET ?;
     `;
 
