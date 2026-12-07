@@ -86,7 +86,9 @@ val S_LIKE_STARTER_SEEDS = listOf(
     "KGF: Chapter 1",
     "Death Note",
     "Inception",
-    "3 Idiots"
+    "3 Idiots",
+    "Breaking Bad",
+    "Interstellar"
 )
 
 class SLikeTabStateHolder(
@@ -354,20 +356,7 @@ fun SLikeScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(modifier = Modifier.height(6.dp))
-
-        HeaderSection(
-            resultState = stateHolder.resultState,
-            title = "S Like",
-            subtitle = "Find Movies, Series & Anime With Similar DNA",
-            onStatusClick = { title, explanation ->
-                statusDialogInfo = Pair(title, explanation)
-                showStatusDialog = true
-            },
-            onPrivacyClick = { showPrivacyDialog = true }
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         SearchInputBar(
             queryText = stateHolder.seedInput,
@@ -570,7 +559,7 @@ private fun SLikeIdleStarterView(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = "Try S Like with a popular title",
+                    text = "Want something similar? Start here",
                     style = MaterialTheme.typography.titleSmall.copy(
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
@@ -580,7 +569,7 @@ private fun SLikeIdleStarterView(
             }
 
             Text(
-                text = "Tap any starter chip below to find movies, series, and anime with matching tone, pacing, and narrative tropes.",
+                text = "Tap a title to find similar movies and series",
                 style = MaterialTheme.typography.bodySmall.copy(
                     color = TextSecondary,
                     lineHeight = 18.sp
@@ -611,32 +600,6 @@ private fun SLikeIdleStarterView(
                     }
                 }
             }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CinemaSurfaceElevated, RoundedCornerShape(14.dp))
-                .border(1.dp, CinemaBorder, RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "How S Like works",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = ChampagneGoldLight,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-            )
-            Text(
-                text = "• Matches narrative DNA, pacing, tropes, and audience mood rather than surface keywords.",
-                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 12.sp)
-            )
-            Text(
-                text = "• Excludes the seed title itself so every recommendation is something fresh to watch.",
-                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 12.sp)
-            )
         }
     }
 }

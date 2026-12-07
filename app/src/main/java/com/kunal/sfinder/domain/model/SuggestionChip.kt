@@ -13,40 +13,40 @@ data class SuggestionChip(
         val DEFAULT_SUGGESTIONS = listOf(
             // Trope
             SuggestionChip(
-                title = "Enemies to Lovers",
-                promptText = "Romance between rivals or enemies who gradually fall in love.",
+                title = "Time Loop",
+                promptText = "Stories where events repeat in a cycle and characters are caught in a time loop.",
                 targetCategory = MediaType.ALL,
                 tag = "Trope"
             ),
             SuggestionChip(
-                title = "Fake Dating",
-                promptText = "A pretend relationship or fake dating agreement that develops into real romance.",
+                title = "Survival Thriller",
+                promptText = "High-stakes survival thriller where characters fight against overwhelming odds.",
                 targetCategory = MediaType.ALL,
                 tag = "Trope"
             ),
             SuggestionChip(
-                title = "Forbidden Love",
-                promptText = "A forbidden love relationship opposed by families, rules, or circumstances.",
+                title = "Heist Mastermind",
+                promptText = "A clever heist mastermind orchestrating an intricate high-stakes plan.",
                 targetCategory = MediaType.ALL,
                 tag = "Trope"
             ),
             SuggestionChip(
-                title = "Bodyguard Romance",
-                promptText = "A protector or bodyguard who falls in love with the person being protected.",
+                title = "Found Family",
+                promptText = "Strangers or outcasts who form a deeply loyal found family bond.",
                 targetCategory = MediaType.ALL,
                 tag = "Trope"
             ),
 
             // Mood
             SuggestionChip(
-                title = "Dark & Twisty",
-                promptText = "Dark stories with suspense and unexpected twists.",
+                title = "Dark Mystery",
+                promptText = "Dark mystery stories with suspense and unexpected twists.",
                 targetCategory = MediaType.ALL,
                 tag = "Mood"
             ),
             SuggestionChip(
-                title = "Feel-Good",
-                promptText = "Uplifting, comforting, feel-good entertainment.",
+                title = "Feel-Good Comedy",
+                promptText = "Uplifting, comforting, feel-good comedy entertainment.",
                 targetCategory = MediaType.ALL,
                 tag = "Mood"
             ),
@@ -57,16 +57,16 @@ data class SuggestionChip(
                 tag = "Mood"
             ),
             SuggestionChip(
-                title = "Mind-Bending",
-                promptText = "Stories involving shocking revelations, reality twists, or puzzles.",
+                title = "Mind-Bending Twist",
+                promptText = "Stories involving shocking revelations, reality twists, or mind-bending puzzles.",
                 targetCategory = MediaType.ALL,
                 tag = "Mood"
             ),
 
             // Memory
             SuggestionChip(
-                title = "Time Loop",
-                promptText = "Stories where events repeat in a cycle and characters are caught in a time loop.",
+                title = "Secretly Controlled Life",
+                promptText = "A man discovers his entire life might be secretly controlled or staged.",
                 targetCategory = MediaType.ALL,
                 tag = "Memory"
             ),
@@ -123,8 +123,8 @@ data class SuggestionChip(
                 tag = "Plot"
             ),
             SuggestionChip(
-                title = "Revenge Story",
-                promptText = "Characters seeking revenge and justice for a past wrong.",
+                title = "Revenge Action",
+                promptText = "High-octane revenge action seeking justice for a past wrong.",
                 targetCategory = MediaType.ALL,
                 tag = "Plot"
             ),

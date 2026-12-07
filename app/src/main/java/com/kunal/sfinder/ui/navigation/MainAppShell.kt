@@ -1,16 +1,29 @@
 package com.kunal.sfinder.ui.navigation
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -39,6 +52,7 @@ import com.kunal.sfinder.domain.repository.EntertainmentCatalogRepository
 import com.kunal.sfinder.ui.components.SLikeSparklesIcon
 import com.kunal.sfinder.ui.components.WatchlistBookmarkIcon
 import com.kunal.sfinder.ui.home.HomeScreen
+import com.kunal.sfinder.ui.home.PrivacyNoticeDialog
 import com.kunal.sfinder.ui.home.rememberDiscoverTabStateHolder
 import com.kunal.sfinder.ui.slike.SLikeScreen
 import com.kunal.sfinder.ui.slike.rememberSLikeTabStateHolder
@@ -46,7 +60,9 @@ import com.kunal.sfinder.ui.theme.ChampagneGold
 import com.kunal.sfinder.ui.theme.ChampagneGoldLight
 import com.kunal.sfinder.ui.theme.ChampagneGoldMuted
 import com.kunal.sfinder.ui.theme.CinemaBackground
+import com.kunal.sfinder.ui.theme.CinemaBorder
 import com.kunal.sfinder.ui.theme.CinemaSurface
+import com.kunal.sfinder.ui.theme.TextPrimary
 import com.kunal.sfinder.ui.theme.TextSecondary
 import com.kunal.sfinder.ui.watchlist.WatchlistScreen
 import kotlinx.coroutines.launch
@@ -106,6 +122,11 @@ fun MainAppShell(
         if (watchlistItems.isNotEmpty()) watchlistItems.count { !it.isWatched } else observedToWatchCount
     }
     val recentSearches by libraryRepo.observeRecentSearches().collectAsState(initial = emptyList())
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+
+    if (showPrivacyDialog) {
+        PrivacyNoticeDialog(onDismiss = { showPrivacyDialog = false })
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -179,66 +200,119 @@ fun MainAppShell(
             }
         }
     ) { innerPadding ->
-        val contentModifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // Single Persistent Brand Header across all 3 tabs (with top-right info button)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 8.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "S Finder",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TextPrimary,
+                            fontSize = 24.sp,
+                            letterSpacing = (-0.5).sp
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Discover What To Watch",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    )
+                }
 
-        when (selectedTab) {
-            AppTab.DISCOVER -> {
-                HomeScreen(
-                    modifier = contentModifier,
-                    initialQuery = initialQuery,
-                    initialGenre = initialGenre,
-                    initialCountry = initialCountry,
-                    initialContentType = initialContentType,
-                    repository = repository,
-                    externalStateHolder = discoverState,
-                    onFindSimilar = { item ->
-                        sLikeState.launchFromCard(item)
-                        selectedTab = AppTab.S_LIKE
-                    },
-                    savedIds = savedIds,
-                    onToggleSave = { item ->
-                        scope.launch { libraryRepo.toggleSave(item) }
-                    },
-                    recentSearches = recentSearches,
-                    onDeleteRecentSearch = { normalized ->
-                        scope.launch { libraryRepo.deleteSearch(normalized) }
-                    },
-                    onClearRecentSearches = {
-                        scope.launch { libraryRepo.clearRecentSearches() }
-                    },
-                    useScaffold = false
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(CinemaSurface)
+                        .border(1.dp, CinemaBorder, CircleShape)
+                        .clickable { showPrivacyDialog = true }
+                        .padding(6.dp)
+                        .testTag("privacy_info_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Privacy & AI Notice",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
-            AppTab.S_LIKE -> {
-                SLikeScreen(
-                    stateHolder = sLikeState,
-                    savedIds = savedIds,
-                    onToggleSave = { item ->
-                        scope.launch { libraryRepo.toggleSave(item) }
-                    },
-                    modifier = contentModifier
-                )
-            }
+            val contentModifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
 
-            AppTab.WATCHLIST -> {
-                WatchlistScreen(
-                    watchlistItems = watchlistItems,
-                    onToggleWatched = { id ->
-                        scope.launch { libraryRepo.toggleWatched(id) }
-                    },
-                    onRemove = { id ->
-                        scope.launch { libraryRepo.remove(id) }
-                    },
-                    onFindSimilar = { item ->
-                        sLikeState.launchFromCard(item)
-                        selectedTab = AppTab.S_LIKE
-                    },
-                    listState = watchlistListState,
-                    modifier = contentModifier
-                )
+            when (selectedTab) {
+                AppTab.DISCOVER -> {
+                    HomeScreen(
+                        modifier = contentModifier,
+                        initialQuery = initialQuery,
+                        initialGenre = initialGenre,
+                        initialCountry = initialCountry,
+                        initialContentType = initialContentType,
+                        repository = repository,
+                        externalStateHolder = discoverState,
+                        onFindSimilar = { item ->
+                            sLikeState.launchFromCard(item)
+                            selectedTab = AppTab.S_LIKE
+                        },
+                        savedIds = savedIds,
+                        onToggleSave = { item ->
+                            scope.launch { libraryRepo.toggleSave(item) }
+                        },
+                        recentSearches = recentSearches,
+                        onDeleteRecentSearch = { normalized ->
+                            scope.launch { libraryRepo.deleteSearch(normalized) }
+                        },
+                        onClearRecentSearches = {
+                            scope.launch { libraryRepo.clearRecentSearches() }
+                        },
+                        useScaffold = false
+                    )
+                }
+
+                AppTab.S_LIKE -> {
+                    SLikeScreen(
+                        stateHolder = sLikeState,
+                        savedIds = savedIds,
+                        onToggleSave = { item ->
+                            scope.launch { libraryRepo.toggleSave(item) }
+                        },
+                        modifier = contentModifier
+                    )
+                }
+
+                AppTab.WATCHLIST -> {
+                    WatchlistScreen(
+                        watchlistItems = watchlistItems,
+                        onToggleWatched = { id ->
+                            scope.launch { libraryRepo.toggleWatched(id) }
+                        },
+                        onRemove = { id ->
+                            scope.launch { libraryRepo.remove(id) }
+                        },
+                        onFindSimilar = { item ->
+                            sLikeState.launchFromCard(item)
+                            selectedTab = AppTab.S_LIKE
+                        },
+                        listState = watchlistListState,
+                        modifier = contentModifier
+                    )
+                }
             }
         }
     }

@@ -439,19 +439,23 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
         ) {
-            Spacer(modifier = Modifier.height(6.dp))
+            if (useScaffold) {
+                Spacer(modifier = Modifier.height(6.dp))
 
-            // Brand Header: App Name + Tagline + Live Status Pill & Privacy Trigger
-            HeaderSection(
-                resultState = stateHolder.resultState,
-                onStatusClick = { title, explanation ->
-                    statusDialogInfo = Pair(title, explanation)
-                    showStatusDialog = true
-                },
-                onPrivacyClick = { showPrivacyDialog = true }
-            )
+                // Brand Header: App Name + Tagline + Privacy Trigger
+                HeaderSection(
+                    resultState = stateHolder.resultState,
+                    onStatusClick = { title, explanation ->
+                        statusDialogInfo = Pair(title, explanation)
+                        showStatusDialog = true
+                    },
+                    onPrivacyClick = { showPrivacyDialog = true }
+                )
 
-            Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+            } else {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
 
             // Expandable Multiline Search Input
             SearchInputBar(
@@ -834,104 +838,21 @@ internal fun HeaderSection(
             )
         }
 
-        // Status & Privacy Actions
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // Privacy Info Icon Button (top-right)
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(CinemaSurface)
+                .border(1.dp, CinemaBorder, CircleShape)
+                .clickable(onClick = onPrivacyClick)
+                .padding(6.dp)
         ) {
-            // Privacy Info Icon Button
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(CinemaSurface)
-                    .border(1.dp, CinemaBorder, CircleShape)
-                    .clickable(onClick = onPrivacyClick)
-                    .padding(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = "Privacy & AI Notice",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            // Status Indicator — Informational pill (taping displays status info dialog without changing search state)
-            val (statusText, dotColor, statusExplanation) = when {
-                resultState is SearchResultState.Success -> {
-                    when {
-                        resultState.searchMode == DiscoveryMode.AI_ENHANCED && !resultState.fallbackUsed ->
-                            Triple(
-                                "AI Enhanced",
-                                ChampagneGold,
-                                "This search was semantically analyzed by Google Gemini AI and grounded in verified live catalog records."
-                            )
-                        resultState.fallbackUsed || resultState.searchMode == DiscoveryMode.CATALOG_SEARCH ->
-                            Triple(
-                                "Catalog Search",
-                                Color(0xFFF59E0B),
-                                "Direct title match from connected catalogs (TVmaze for TV series, Wikidata for movies)."
-                            )
-                        else -> Triple(
-                            "Catalog Ready",
-                            Color(0xFF4ADE80),
-                            "Discovery backend is active. Connected to TVmaze (series) and Wikidata (movies)."
-                        )
-                    }
-                }
-                resultState is SearchResultState.Empty -> {
-                    Triple(
-                        "Catalog Ready",
-                        Color(0xFF4ADE80),
-                        "Discovery backend is active. No matches were found for the last query in connected catalogs."
-                    )
-                }
-                resultState is SearchResultState.Error -> {
-                    Triple(
-                        "Interrupted",
-                        Color(0xFFEF4444),
-                        "The last request could not be completed. Check your internet connection and tap 'Try Again'."
-                    )
-                }
-                resultState is SearchResultState.Loading -> {
-                    Triple(
-                        "Searching...",
-                        ChampagneGoldLight,
-                        "Query is being analyzed by Gemini AI and verified against catalog records."
-                    )
-                }
-                else -> Triple(
-                    "Catalog Ready",
-                    Color(0xFF4ADE80),
-                    "S Finder is connected to Google Gemini AI and live entertainment catalogs. Ready for discovery."
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(CinemaSurface)
-                    .border(1.dp, CinemaBorder, CircleShape)
-                    .clickable { onStatusClick(statusText, statusExplanation) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = "Privacy & AI Notice",
+                tint = TextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

@@ -360,15 +360,15 @@ class ContentTypeAndFilterTest {
 
         // Trope (4)
         val tropes = suggestions.filter { it.tag == "Trope" }
-        assertEquals(listOf("Enemies to Lovers", "Fake Dating", "Forbidden Love", "Bodyguard Romance"), tropes.map { it.title })
+        assertEquals(listOf("Time Loop", "Survival Thriller", "Heist Mastermind", "Found Family"), tropes.map { it.title })
 
         // Mood (4)
         val moods = suggestions.filter { it.tag == "Mood" }
-        assertEquals(listOf("Dark & Twisty", "Feel-Good", "Heartbreaking", "Mind-Bending"), moods.map { it.title })
+        assertEquals(listOf("Dark Mystery", "Feel-Good Comedy", "Heartbreaking", "Mind-Bending Twist"), moods.map { it.title })
 
         // Memory (3)
         val memories = suggestions.filter { it.tag == "Memory" }
-        assertEquals(listOf("Time Loop", "Secret Identity", "A World That Isn't Real"), memories.map { it.title })
+        assertEquals(listOf("Secretly Controlled Life", "Secret Identity", "A World That Isn't Real"), memories.map { it.title })
 
         // Single-word (4)
         val singleWords = suggestions.filter { it.tag == "Single-word" }
@@ -376,7 +376,7 @@ class ContentTypeAndFilterTest {
 
         // Plot (4)
         val plots = suggestions.filter { it.tag == "Plot" }
-        assertEquals(listOf("Family Secrets", "Secret Identity", "Revenge Story", "Hidden Powers"), plots.map { it.title })
+        assertEquals(listOf("Family Secrets", "Secret Identity", "Revenge Action", "Hidden Powers"), plots.map { it.title })
 
         // Anime (3)
         val anime = suggestions.filter { it.tag == "Anime" }
