@@ -100,6 +100,30 @@ export function mapVerifiedItemToCatalogItem(item: VerifiedEntertainmentItem): C
   };
 }
 
+const MAX_PAGINATION_ITEMS = 500;
+
+function slicePaginatedResults(
+  allItems: VerifiedEntertainmentItem[],
+  requestedPage: number,
+  requestedLimit: number,
+  totalCountHint: number
+): {
+  items: VerifiedEntertainmentItem[];
+  totalCount: number;
+  hasMore: boolean;
+} {
+  const startIndex = (requestedPage - 1) * requestedLimit;
+  const totalCount = Math.max(allItems.length, totalCountHint);
+  if (startIndex >= MAX_PAGINATION_ITEMS) {
+    return { items: [], totalCount, hasMore: false };
+  }
+
+  const paged = allItems.slice(startIndex, startIndex + requestedLimit);
+  const effectiveCap = Math.min(MAX_PAGINATION_ITEMS, totalCount);
+  const hasMore = paged.length > 0 && (startIndex + paged.length < effectiveCap);
+  return { items: paged, totalCount, hasMore };
+}
+
 /**
  * Evaluates whether a search query is suitable for direct catalog title search.
  */
@@ -187,41 +211,90 @@ export async function executeDiscoveryPipeline(
   const requestedLimit = Math.min(100, Math.max(1, request.limit ?? 20));
   const requestedPage = Math.max(1, request.page ?? 1);
 
+  const startIndex = (requestedPage - 1) * requestedLimit;
+  const normDirectQuery = trimmedQuery
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
   // 1b. Stage 1: D1 Custom Catalog First Evaluation
   let d1HighConfidenceItems: VerifiedEntertainmentItem[] = [];
   let d1TotalCount = 0;
-  let d1HasMore = false;
   let d1FallbackItems: VerifiedEntertainmentItem[] = [];
 
   if (env.DB) {
     try {
       const broadEngine = new BroadDiscoveryEngine(env.DB);
-      const cumulativeLimit = Math.min(500, requestedPage * requestedLimit);
+      const cumulativeLimit = Math.min(MAX_PAGINATION_ITEMS, requestedPage * requestedLimit);
       const d1Result = await broadEngine.discover({
         ...request,
         page: 1,
         limit: cumulativeLimit
       });
       d1TotalCount = d1Result.totalCount || 0;
-      d1HasMore = d1Result.hasMore || false;
       d1FallbackItems = d1Result.items || [];
 
       if (d1Result.highConfidenceItems && d1Result.highConfidenceItems.length > 0) {
         d1HighConfidenceItems = d1Result.highConfidenceItems;
       }
 
-      // If user did a direct title query and D1 has enough high-confidence exact matches, return immediately (< 50ms)
-      if (isDirectQuery && d1HighConfidenceItems.length >= cumulativeLimit) {
-        const startIndex = (requestedPage - 1) * requestedLimit;
-        const pagedD1 = d1HighConfidenceItems.slice(startIndex, startIndex + requestedLimit);
-        const hasMore = (startIndex + requestedLimit < d1HighConfidenceItems.length) || (d1TotalCount > startIndex + requestedLimit);
+      // Prevent deep pagination (> 500 items) from falling through to external AI/API resolvers
+      if (startIndex >= MAX_PAGINATION_ITEMS) {
         return {
           ...d1Result,
           page: requestedPage,
           limit: requestedLimit,
-          resolvedCount: pagedD1.length,
-          hasMore,
-          items: pagedD1
+          resolvedCount: 0,
+          totalCount: d1TotalCount,
+          hasMore: false,
+          items: []
+        };
+      }
+
+      // Direct title fast-path (< 100ms): trigger if D1 fills the page with high-confidence hits
+      // OR has a verified exact/prefix title match with poster artwork (e.g., "Breaking Bad", "KGF")
+      const hasExactOrPrefixTitleWithPoster =
+        normDirectQuery.length >= 2 &&
+        d1HighConfidenceItems.some(item => {
+          const normTitle = item.title
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          const isExactOrPrefix =
+            normTitle === normDirectQuery || normTitle.startsWith(normDirectQuery);
+          const hasPoster =
+            typeof item.posterUrl === "string" && item.posterUrl.startsWith("https://");
+          return isExactOrPrefix && hasPoster;
+        });
+
+      const fastPathSource =
+        d1HighConfidenceItems.length >= cumulativeLimit
+          ? d1HighConfidenceItems
+          : Deduplicator.mergeAndDeduplicate([...d1HighConfidenceItems, ...d1FallbackItems]);
+
+      if (
+        isDirectQuery &&
+        startIndex < fastPathSource.length &&
+        (d1HighConfidenceItems.length >= cumulativeLimit || hasExactOrPrefixTitleWithPoster)
+      ) {
+        const paged = slicePaginatedResults(
+          fastPathSource,
+          requestedPage,
+          requestedLimit,
+          d1TotalCount
+        );
+        return {
+          ...d1Result,
+          mode: "CATALOG_SEARCH",
+          fallbackUsed: false,
+          page: requestedPage,
+          limit: requestedLimit,
+          resolvedCount: paged.items.length,
+          totalCount: paged.totalCount,
+          hasMore: paged.hasMore,
+          items: paged.items
         };
       }
     } catch {
@@ -407,15 +480,17 @@ export async function executeDiscoveryPipeline(
               : Promise.resolve([]),
             (async () => {
               const start = Date.now();
+              // Query top 3 Wikipedia candidates concurrently instead of serially
+              const settled = await Promise.allSettled(
+                candidatesToResolve.slice(0, 3).map(c =>
+                  wikipediaResolver.resolveCandidate(c, c.matchReason)
+                )
+              );
               const wikiItems: VerifiedEntertainmentItem[] = [];
-              // Query Wikipedia for candidate titles (especially movies or global/Indian titles)
-              for (const c of candidatesToResolve.slice(0, 3)) {
-                try {
-                  const item = await wikipediaResolver.resolveCandidate(c, c.matchReason);
-                  if (item) {
-                    wikiItems.push(item);
-                  }
-                } catch {}
+              for (const outcome of settled) {
+                if (outcome.status === "fulfilled" && outcome.value) {
+                  wikiItems.push(outcome.value);
+                }
               }
               wikipediaDurationMs = Date.now() - start;
               return wikiItems;
@@ -539,20 +614,17 @@ export async function executeDiscoveryPipeline(
     const diag = buildDiagnostic("AI_ENHANCED", false, verifiedItems.length);
     logDiscoveryDiagnostic(diag);
 
-    const totalCount = Math.max(verifiedItems.length, d1TotalCount);
-    const startIndex = (requestedPage - 1) * requestedLimit;
-    const paginatedItems = verifiedItems.slice(startIndex, startIndex + requestedLimit);
-    const hasMore = (startIndex + requestedLimit < verifiedItems.length) || (d1TotalCount > startIndex + requestedLimit);
+    const paged = slicePaginatedResults(verifiedItems, requestedPage, requestedLimit, d1TotalCount);
 
     const response: DiscoverResponse = {
       mode: "AI_ENHANCED",
       query: trimmedQuery,
-      resolvedCount: paginatedItems.length,
-      totalCount,
+      resolvedCount: paged.items.length,
+      totalCount: paged.totalCount,
       page: requestedPage,
       limit: requestedLimit,
-      hasMore,
-      items: paginatedItems,
+      hasMore: paged.hasMore,
+      items: paged.items,
       disclaimer: "Verified entertainment recommendations matching your discovery query.",
       fallbackUsed: false,
       diagnostic: diag
@@ -691,23 +763,20 @@ export async function executeDiscoveryPipeline(
             ? `AI discovery is temporarily unavailable in this region. Showing direct title matches.${genreNotice}`
             : `AI semantic matching is resting. Showing direct title matches.${genreNotice}`;
 
-        const totalCount = Math.max(mergedFallback.length, d1TotalCount);
-        const startIndex = (requestedPage - 1) * requestedLimit;
-        const paginatedFallback = mergedFallback.slice(startIndex, startIndex + requestedLimit);
-        const hasMore = (startIndex + requestedLimit < mergedFallback.length) || (d1TotalCount > startIndex + requestedLimit);
+        const pagedFallback = slicePaginatedResults(mergedFallback, requestedPage, requestedLimit, d1TotalCount);
 
-        const diag = buildDiagnostic("CATALOG_SEARCH", true, paginatedFallback.length);
+        const diag = buildDiagnostic("CATALOG_SEARCH", true, pagedFallback.items.length);
         logDiscoveryDiagnostic(diag);
 
         const response: DiscoverResponse = {
           mode: "CATALOG_SEARCH",
           query: trimmedQuery,
-          resolvedCount: paginatedFallback.length,
-          totalCount,
+          resolvedCount: pagedFallback.items.length,
+          totalCount: pagedFallback.totalCount,
           page: requestedPage,
           limit: requestedLimit,
-          hasMore,
-          items: paginatedFallback,
+          hasMore: pagedFallback.hasMore,
+          items: pagedFallback.items,
           disclaimer: fallbackDisclaimer,
           fallbackUsed: true,
           diagnostic: diag

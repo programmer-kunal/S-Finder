@@ -34,7 +34,7 @@ export class GeminiError extends Error {
   }
 }
 
-const CANDIDATE_RESPONSE_SCHEMA = {
+export const CANDIDATE_RESPONSE_SCHEMA = {
   type: "ARRAY",
   description: "List of real, existing movies or television series matching the user story query",
   items: {
@@ -64,6 +64,11 @@ const CANDIDATE_RESPONSE_SCHEMA = {
       matchReason: {
         type: "STRING",
         description: "Brief match explanation (max 80 chars) of how this show matches the described story or tropes"
+      },
+      searchKeywords: {
+        type: "ARRAY",
+        items: { type: "STRING" },
+        description: "3 to 6 English thematic keywords, genres, or plot tropes (e.g. action, thriller, romance, time loop) grounding this match"
       }
     },
     required: ["canonicalTitle", "expectedMediaType", "matchReason"]

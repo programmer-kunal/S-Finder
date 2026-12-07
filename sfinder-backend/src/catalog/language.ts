@@ -23,27 +23,31 @@ const HINGLISH_FILLERS = new Set([
   "honi", "hona", "hota", "hoti", "hote", "karte", "karta", "karti", "karne", "krne", "kare",
   "lagta", "lagti", "lagte", "lgta", "lgti", "lgte", "raha", "rahi", "rahe",
   "baat", "karo", "bhi", "toh", "to", "aisi", "aisa", "aise", "chala", "jata", "jaata",
+  "dekhna", "dekhni", "dikha", "bata", "acha", "acchi", "accha", "badiya", "badhiya", "yaar", "bhai", "do",
   "story", "kahani", "with", "a", "an", "the", "in", "and", "of", "but"
 ]);
 
 const DEVANAGARI_FILLERS = new Set([
-  "मुझे", "हमें", "एक", "चाहिए", "बताओ", "दिखाओ", "दिखाइए", "बताइए",
+  "मुझे", "हमें", "हमको", "एक", "चाहिए", "बताओ", "दिखाओ", "दिखाइए", "बताइए",
   "कोई", "कैसी", "कुछ", "वाली", "वाला", "वाले",
   "है", "हैं", "की", "का", "के", "को", "से", "में", "पर",
   "अपने", "अपनी", "अपना", "जिसमें", "जो", "जिसकी", "जिसके",
   "होनी", "होना", "होता", "होती", "होते", "करते", "करता", "करती", "करने", "करें",
   "लगता", "लगती", "लगते", "रहा", "रही", "रहे",
   "बात", "करो", "भी", "तो", "ऐसी", "ऐसा", "ऐसे", "चला", "जाता",
-  "कहानी", "और", "का", "के", "की", "में", "से"
+  "कहानी", "और", "देखना", "देखनी", "चाहता", "चाहती", "दो",
+  "मूवी", "फिल्म", "सीरीज", "शो", "सिनेमा", "धारावाहिक"
 ]);
 
 // 2. Common typo replacements (English and Hinglish)
 const TYPO_MAP: Record<string, string> = {
   "acton": "action",
   "dhamekdar": "dhamakedar",
+  "dhamkedar": "dhamakedar",
   "movi": "movie",
   "romentic": "romantic",
   "romntic": "romantic",
+  "romanchik": "romanchak",
   "chahye": "chahiye",
   "lovrs": "lovers",
   "loopp": "loop",
@@ -52,6 +56,11 @@ const TYPO_MAP: Record<string, string> = {
   "filam": "film",
   "suspens": "suspense",
   "thril": "thriller",
+  "thriler": "thriller",
+  "mystry": "mystery",
+  "horor": "horror",
+  "mazedar": "majedar",
+  "bolywood": "bollywood",
   "comdy": "comedy"
 };
 
@@ -61,8 +70,34 @@ const CONCEPT_MAP: Record<string, string[]> = {
   "dhamakedar": ["action", "explosive", "thriller"],
   "dhamaka": ["action", "explosive"],
   "धमाकेदार": ["action", "explosive", "thriller"],
+  "masala": ["action", "comedy", "drama", "romance"],
+  "मसाला": ["action", "comedy", "drama", "romance"],
+  "zabardast": ["action", "thriller", "drama", "explosive"],
+  "जबरदस्त": ["action", "thriller", "drama", "explosive"],
+  "badla": ["revenge", "action", "thriller"],
+  "बदला": ["revenge", "action", "thriller"],
   "action": ["action"],
   "एक्शन": ["action"],
+  "ड्रामा": ["drama"],
+
+  // Friendship & College
+  "dosti": ["friendship", "friends", "buddy", "comedy"],
+  "दोस्ती": ["friendship", "friends", "buddy", "comedy"],
+  "कॉलेज": ["college", "students", "campus"],
+
+  // Horror, Mystery & Folklore
+  "bhoot": ["horror", "supernatural", "ghost", "thriller"],
+  "भूत": ["horror", "supernatural", "ghost", "thriller"],
+  "daravani": ["horror", "scary", "thriller"],
+  "डरावनी": ["horror", "scary", "thriller"],
+  "rahasya": ["mystery", "thriller", "secret"],
+  "रहस्य": ["mystery", "thriller", "secret"],
+  "रहस्यमय": ["mystery", "thriller", "secret"],
+  "पौराणिक": ["mythology", "folklore", "fantasy"],
+  "jurm": ["crime", "thriller"],
+  "जुर्म": ["crime", "thriller"],
+  "romanchak": ["thriller", "adventure", "mystery", "suspense"],
+  "रोमांचक": ["thriller", "adventure", "mystery", "suspense"],
 
   // Romance, Love & Rivals
   "romantic": ["romantic", "romance"],
@@ -73,8 +108,11 @@ const CONCEPT_MAP: Record<string, string[]> = {
   "pyar": ["love", "romance", "lovers"],
   "pyaar": ["love", "romance", "lovers"],
   "prem": ["love", "romance"],
+  "ishq": ["love", "romance", "romantic", "drama"],
   "प्यार": ["love", "romance", "lovers"],
   "प्रेम": ["love", "romance"],
+  "इश्क़": ["love", "romance", "romantic", "drama"],
+  "इश्क": ["love", "romance", "romantic", "drama"],
   "dushman": ["enemies", "enemy", "rivals", "rivalry"],
   "दुश्मन": ["enemies", "enemy", "rivals", "rivalry"],
   "enemy": ["enemies", "enemy", "rivals", "rivalry"],
@@ -201,15 +239,6 @@ export function analyzeQuery(rawQuery: string): QueryAnalysis {
     }
   }
 
-  // Check for Hinglish markers
-  for (const w of correctedWords) {
-    if (HINGLISH_FILLERS.has(w) || CONCEPT_MAP[w] || DEVANAGARI_FILLERS.has(w)) {
-      if (w !== "action" && w !== "movie" && w !== "comedy" && w !== "family" && w !== "time" && w !== "past" && w !== "funny") {
-        hasHinglishOrHindi = true;
-      }
-    }
-  }
-
   // 3. Multi-word phrase replacements
   let fullCorrected = correctedWords.join(" ");
   fullCorrected = fullCorrected
@@ -220,6 +249,28 @@ export function analyzeQuery(rawQuery: string): QueryAnalysis {
     .replace(/\bहाई\s+स्कूल\b/g, "हाई-स्कूल");
 
   const normalizedTokens = fullCorrected.split(/\s+/);
+
+  // Check for Hindi/Hinglish markers across corrected tokens and multi-word Hinglish phrases
+  const englishStopSet = new Set(["story", "with", "a", "an", "the", "in", "and", "of", "but"]);
+  const englishConceptKeys = new Set([
+    "action", "romantic", "romance", "love", "lovers", "enemy", "enemies",
+    "rivalry", "rivals", "hero", "twist", "twists", "unexpected", "suspense",
+    "thriller", "comedy", "funny", "family", "time", "past", "loop",
+    "reliving", "relives", "relive", "cynical", "sarcastic", "high school"
+  ]);
+
+  for (const token of normalizedTokens) {
+    const cleanToken = token.replace(/-/g, " ");
+    if (
+      DEVANAGARI_FILLERS.has(cleanToken) ||
+      (HINGLISH_FILLERS.has(cleanToken) && !englishStopSet.has(cleanToken)) ||
+      (CONCEPT_MAP[cleanToken] && !englishConceptKeys.has(cleanToken)) ||
+      (CONCEPT_MAP[token] && !englishConceptKeys.has(token))
+    ) {
+      hasHinglishOrHindi = true;
+      break;
+    }
+  }
 
   // 4. Filter fillers and extract concept terms
   const searchConcepts = new Set<string>();

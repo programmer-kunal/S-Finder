@@ -306,6 +306,7 @@ describe("Phase 5Q Semantic Relevance and Regression Tests", () => {
         mediaType: "MOVIE" as const,
         synopsis: "A military operation by the Indian army following terrorist attacks.",
         genres: ["Action", "Drama", "War"],
+        matchExplanation: "High-octane military action thriller matching your request.",
         catalogSource: "Data provided by Wikidata (CC0)"
       };
 

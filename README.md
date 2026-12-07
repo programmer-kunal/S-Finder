@@ -5,7 +5,7 @@
 [![UI Toolkit](https://img.shields.io/badge/UI-Jetpack%20Compose%20%28Material%203%29-4285F4.svg?style=flat&logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Backend](https://img.shields.io/badge/Backend-Cloudflare%20Workers%20%2B%20D1%20SQLite%20FTS5-F38020.svg?style=flat&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
 [![AI Engine](https://img.shields.io/badge/AI-Google%20Gemini%203.1%20Flash--Lite-8E75C2.svg?style=flat&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Catalog](https://img.shields.io/badge/Catalog-D1%20(4%2C789%2B)%20%2B%20Live%20Web%20Federation-0052CC.svg?style=flat)](https://www.tvmaze.com/)
+[![Catalog](https://img.shields.io/badge/Catalog-D1%20(5%2C719%2B)%20%2B%20Live%20Web%20Federation-0052CC.svg?style=flat)](https://www.tvmaze.com/)
 [![Status](https://img.shields.io/badge/Status-Production%20v1.1%20(VersionCode%202)-success.svg?style=flat)]()
 [![Privacy](https://img.shields.io/badge/Privacy-Zero%20Account%20%7C%20No%20Tracking-2ea44f.svg?style=flat)](https://programmer-kunal.github.io/S-Finder/privacy/)
 
@@ -80,8 +80,8 @@ This repository represents the **v1.1 (VersionCode 2)** production release submi
 | :--- | :--- | :--- |
 | **Android Production AAB** | **`S-Finder-v2.aab` (v1.1)** | **SHA-256:** `1A92FE39235CECB27C05BCE65D2338B52032EFEAADD9A6FBB815B9DF2F57EA33`<br>**Size:** 9,023,157 bytes (8.60 MB)<br>**VersionCode:** `2`, **VersionName:** `"1.1"`, **Package:** `com.kunal.sfinder`<br>**Status:** Signed with production upload key (`sfinder-upload.jks`) & submitted to Google Play Production. |
 | **Android Baseline AAB** | **`S-Finder-v1.aab` (v1.0)** | **SHA-256:** `ED018045A6AAA6DBEF6CADB93A8D29D645557EC69D317763A4970CF1442B51C5`<br>**Size:** 9,022,857 bytes (8.60 MB)<br>**VersionCode:** `1`, **VersionName:** `"1.0"` — Locked archival release baseline. |
-| **Cloudflare Worker** | **Active Version `a174a8c3`** | **Deployment ID:** `a174a8c3-7ac0-4dd2-8fa4-efa179daf4b8`<br>**Cache Namespace:** `v5bw`<br>**Base URL:** `https://sfinder-backend.kunalbhai137.workers.dev` |
-| **Cloudflare D1 Database** | **`sfinder-catalog`** | **Database ID:** `8d61fbac-08ab-404c-a005-27eda4e574ed`<br>**Baseline Items:** 4,789 verified records + automatic non-blocking `ctx.waitUntil` web caching<br>**Data Integrity:** `count_invalid_json = 0` (100% syntactically valid JSON arrays)<br>**Index:** Full FTS5 BM25 rowid-synchronized index. |
+| **Cloudflare Worker** | **Active Version `efc9a239`** | **Deployment ID:** `efc9a239-dfc7-48d7-8478-4194d97e74db`<br>**Cache Namespace:** `v5by`<br>**Base URL:** `https://sfinder-backend.kunalbhai137.workers.dev` |
+| **Cloudflare D1 Database** | **`sfinder-catalog`** | **Database ID:** `8d61fbac-08ab-404c-a005-27eda4e574ed`<br>**Baseline Items:** 5,719 verified records + automatic non-blocking `ctx.waitUntil` web caching<br>**Data Integrity:** `count_invalid_json = 0` (100% syntactically valid JSON arrays)<br>**Index:** Full FTS5 BM25 rowid-synchronized index. |
 | **Target Physical Devices** | **Xiaomi POCO F6 & Samsung Tab A9** | **Models:** `24069PC21I` (POCO F6) & `SM-X115` (Galaxy Tab A9), **OS:** Android 16 (API 36)<br>**Testing:** Passed on-device instrumentation, full-card UI, pagination, and multilingual live smoke tests. |
 | **Public Privacy Policy** | **GitHub Pages** | **URL:** [`https://programmer-kunal.github.io/S-Finder/privacy/`](https://programmer-kunal.github.io/S-Finder/privacy/)<br>**Source:** `main` branch, `/docs` directory. Mobile-responsive HTML5. |
 | **GitHub Repository** | **`S-Finder`** | **URL:** [`https://github.com/programmer-kunal/S-Finder`](https://github.com/programmer-kunal/S-Finder)<br>**Branch:** `main`, **Clean State:** Zero secrets, zero binaries committed. |
@@ -110,7 +110,7 @@ This repository represents the **v1.1 (VersionCode 2)** production release submi
   * **TVmaze REST API**: Live television metadata, episode scheduling, and high-resolution posters (CC BY-SA 4.0)
   * **Wikidata Knowledge Graph**: Structured feature-film metadata, release dates, and entities (CC0)
 * **HTTP & Edge Protection**: In-memory sliding-window rate limiter (15 requests/minute per client IP), standard CORS headers, secure header sanitization
-* **Backend Testing**: Node.js test runner with TypeScript execution (**243 passing tests across 42 suites**)
+* **Backend Testing**: Node.js test runner with TypeScript execution (**253 passing tests across 44 suites**)
 
 ### 3. Build & Tooling Systems
 * **Build System**: Gradle `9.3.1` with Kotlin DSL (`build.gradle.kts`) and Gradle Version Catalogs (`libs.versions.toml`)
@@ -164,7 +164,7 @@ This repository represents the **v1.1 (VersionCode 2)** production release submi
                     ▼                                         ▼
    ┌────────────────────────────────┐        ┌────────────────────────────────┐
    │     Cloudflare D1 Database     │        │ Wikipedia, TVmaze & Wikidata   │
-   │  - catalog_items (4,789+ rows) │        │  - Real-time plot & posters    │
+   │  - catalog_items (5,719+ rows) │        │  - Real-time plot & posters    │
    │  - catalog_fts (FTS5 index)    │        │  - Global & Bollywood movies   │
    │  - Background auto-caching     │        │  - Grounded fallback search    │
    └────────────────────────────────┘        └────────────────────────────────┘
@@ -469,7 +469,7 @@ Verified on physical hardware (**Xiaomi POCO F6** & **Samsung Galaxy Tab A9**, A
 * `QueryPreservationInstrumentationTest` $\rightarrow$ **PASS** (2.642s) — Verifies un-truncated query submission without comma splitting.
 * `PaginationLoadMoreInstrumentationTest` $\rightarrow$ **PASS** — Verifies "Load More Results" appends new pages in-place while retaining earlier results, renders full `EntertainmentCard` details beyond item #6, and terminates when `hasMore = false`.
 
-### 3. Backend Test Suites (243/243 Passing across 42 Suites)
+### 3. Backend Test Suites (253/253 Passing across 44 Suites)
 ```bash
 cd sfinder-backend && npm test
 ```
@@ -567,7 +567,7 @@ S-Finder/
 │   │       ├── levenshtein.ts                      # Typo tolerance & edit distance
 │   │       ├── tropes.ts                           # Trope extraction & FTS query building
 │   │       └── types.ts                            # Catalog types & DB adapters
-│   └── test/                                       # Backend unit & integration test suites (243 tests)
+│   └── test/                                       # Backend unit & integration test suites (253 tests)
 ├── keystore.properties.example                     # Template for release signing configuration
 ├── .gitignore                                      # Comprehensive security & build exclusions
 ├── build.gradle.kts                                # Root Gradle build script

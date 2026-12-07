@@ -483,23 +483,7 @@ export class WikidataResolver {
     }
   }
 
-  /**
-   * Resolve a candidate against Wikidata.
-   */
-  public async resolveCandidate(
-    candidate: Candidate,
-    filters?: WikidataMovieFilters
-  ): Promise<{ item: VerifiedEntertainmentItem | null; rejection?: CandidateRejection }> {
-    const candidateTitle = candidate.canonicalTitle;
-    const searchResults = await this.searchMovieEntities(candidateTitle, 7);
-
-    if (searchResults.length === 0) {
-      return {
-        item: null,
-        rejection: { candidateTitle, reason: "NO_TVMAZE_RESULTS" as any } // maps to zero catalog results
-      };
-    }
-
+  private getPrioritizedQids(searchResults: WikidataSearchResultItem[]): string[] {
     // Filter candidate search results: prioritize items whose descriptions indicate films
     const prioritizedQids = searchResults
       .filter(s => {
@@ -509,10 +493,16 @@ export class WikidataResolver {
       .map(s => s.id);
 
     // If none specifically mention film in description, take all returned IDs (up to 5)
-    const qidsToFetch = (prioritizedQids.length > 0 ? prioritizedQids : searchResults.map(s => s.id)).slice(0, 5);
+    return (prioritizedQids.length > 0 ? prioritizedQids : searchResults.map(s => s.id)).slice(0, 5);
+  }
 
-    const entities = await this.getEntities(qidsToFetch);
-
+  private evaluateEntitiesForCandidate(
+    candidate: Candidate,
+    qidsToFetch: string[],
+    entities: Record<string, WikidataEntity>,
+    filters?: WikidataMovieFilters
+  ): { item: VerifiedEntertainmentItem | null; rejection?: CandidateRejection } {
+    const candidateTitle = candidate.canonicalTitle;
     let bestScore = -1;
     let bestEntity: WikidataEntity | null = null;
     let bestYear: number | null = null;
@@ -603,7 +593,31 @@ export class WikidataResolver {
   }
 
   /**
-   * Resolves multiple movie candidates in priority order with strict budget management.
+   * Resolve a candidate against Wikidata.
+   */
+  public async resolveCandidate(
+    candidate: Candidate,
+    filters?: WikidataMovieFilters
+  ): Promise<{ item: VerifiedEntertainmentItem | null; rejection?: CandidateRejection }> {
+    const candidateTitle = candidate.canonicalTitle;
+    const searchResults = await this.searchMovieEntities(candidateTitle, 7);
+
+    if (searchResults.length === 0) {
+      return {
+        item: null,
+        rejection: { candidateTitle, reason: "NO_TVMAZE_RESULTS" as any } // maps to zero catalog results
+      };
+    }
+
+    const qidsToFetch = this.getPrioritizedQids(searchResults);
+    const entities = await this.getEntities(qidsToFetch);
+
+    return this.evaluateEntitiesForCandidate(candidate, qidsToFetch, entities, filters);
+  }
+
+  /**
+   * Resolves multiple movie candidates concurrently via batched entity hydration,
+   * preserving candidate priority order and strict API call budget limits.
    */
   public async resolveCandidates(
     candidates: Candidate[],
@@ -612,33 +626,93 @@ export class WikidataResolver {
   ): Promise<VerifiedEntertainmentItem[]> {
     if (candidates.length === 0) return [];
 
-    const verifiedItems: VerifiedEntertainmentItem[] = [];
+    const remainingBudget = this.maxCalls - this.callCount;
+    // Reserve at least 1 call for the batched wbgetentities lookup when any QIDs are found
+    const maxSearchSlots = Math.max(0, remainingBudget - 1);
+    const eligibleCandidates = candidates.slice(0, maxSearchSlots);
+    const excessCandidates = candidates.slice(maxSearchSlots);
 
-    for (const candidate of candidates) {
-      if (this.callCount >= this.maxCalls) {
+    for (const excess of excessCandidates) {
+      if (onRejection) {
+        onRejection({
+          candidateTitle: excess.canonicalTitle,
+          reason: "BUDGET_EXCEEDED"
+        });
+      }
+    }
+
+    if (eligibleCandidates.length === 0) {
+      return [];
+    }
+
+    const searchOutcomes = await Promise.allSettled(
+      eligibleCandidates.map(candidate => this.searchMovieEntities(candidate.canonicalTitle, 7))
+    );
+
+    const candidateQids: Array<{ candidate: Candidate; qids: string[] }> = [];
+    const uniqueQids = new Set<string>();
+
+    for (let i = 0; i < eligibleCandidates.length; i++) {
+      const candidate = eligibleCandidates[i];
+      const outcome = searchOutcomes[i];
+
+      if (outcome.status === "rejected") {
         if (onRejection) {
           onRejection({
             candidateTitle: candidate.canonicalTitle,
-            reason: "BUDGET_EXCEEDED"
+            reason: outcome.reason instanceof WikidataBudgetExceededError ? "BUDGET_EXCEEDED" : "LOOKUP_ERROR"
           });
         }
         continue;
       }
 
-      try {
-        const res = await this.resolveCandidate(candidate, filters);
-        if (res.item) {
-          verifiedItems.push(res.item);
-        } else if (res.rejection && onRejection) {
-          onRejection(res.rejection);
-        }
-      } catch (err: any) {
+      const searchResults = outcome.value;
+      if (searchResults.length === 0) {
         if (onRejection) {
           onRejection({
             candidateTitle: candidate.canonicalTitle,
-            reason: err instanceof WikidataBudgetExceededError ? "BUDGET_EXCEEDED" : "LOOKUP_ERROR"
+            reason: "NO_TVMAZE_RESULTS" as any
           });
         }
+        continue;
+      }
+
+      const qidsToFetch = this.getPrioritizedQids(searchResults);
+      candidateQids.push({ candidate, qids: qidsToFetch });
+      for (const qid of qidsToFetch) {
+        if (uniqueQids.size < 50) {
+          uniqueQids.add(qid);
+        }
+      }
+    }
+
+    if (candidateQids.length === 0 || uniqueQids.size === 0) {
+      return [];
+    }
+
+    let entities: Record<string, WikidataEntity>;
+    try {
+      entities = await this.getEntities(Array.from(uniqueQids));
+    } catch (err: any) {
+      if (onRejection) {
+        const reason = err instanceof WikidataBudgetExceededError ? "BUDGET_EXCEEDED" : "LOOKUP_ERROR";
+        for (const entry of candidateQids) {
+          onRejection({
+            candidateTitle: entry.candidate.canonicalTitle,
+            reason
+          });
+        }
+      }
+      return [];
+    }
+
+    const verifiedItems: VerifiedEntertainmentItem[] = [];
+    for (const { candidate, qids } of candidateQids) {
+      const res = this.evaluateEntitiesForCandidate(candidate, qids, entities, filters);
+      if (res.item) {
+        verifiedItems.push(res.item);
+      } else if (res.rejection && onRejection) {
+        onRejection(res.rejection);
       }
     }
 

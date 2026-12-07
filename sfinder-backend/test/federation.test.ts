@@ -322,7 +322,7 @@ describe("Hybrid D1 First + Real-Time Multi-Source Federation Integration Tests"
     assert.strictEqual(page1.page, 1);
     assert.strictEqual(page1.items.length, 10);
     assert.strictEqual(page1.hasMore, true);
-    assert.ok(page1.totalCount >= 25);
+    assert.ok((page1.totalCount ?? 0) >= 25);
     const p1Ids = new Set(page1.items.map(it => it.id));
     assert.strictEqual(p1Ids.size, 10, "Page 1 items must be distinct");
 

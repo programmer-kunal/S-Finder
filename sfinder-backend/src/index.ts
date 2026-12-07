@@ -32,8 +32,8 @@ export default {
           status: "healthy",
           service: "sfinder-backend",
           timestamp: new Date().toISOString(),
-          configuredModel: env.PRIMARY_MODEL || "gemini-3.5-flash-lite",
-          catalog: "TVmaze"
+          configuredModel: env.PRIMARY_MODEL || "gemini-3.1-flash-lite",
+          catalog: "D1-FTS5-TVmaze-Wikidata-Wikipedia"
         }),
         { status: 200, headers: CORS_HEADERS }
       );
@@ -50,8 +50,8 @@ export default {
             "Queries on free tier access may be logged and reviewed by Google to improve product services. " +
             "S Finder does not collect or store user accounts, passwords, or personal identifying data. " +
             "Do not enter personal, financial, or confidential information in entertainment search queries.",
-          catalogSource: "TVmaze REST API",
-          catalogAttribution: "Data provided by TVmaze (CC BY-SA 4.0)"
+          catalogSource: "D1-FTS5-TVmaze-Wikidata-Wikipedia",
+          catalogAttribution: "Data provided by S Finder D1 Catalog, TVmaze (CC BY-SA 4.0), Wikidata (CC0), and Wikipedia (CC BY-SA 4.0)"
         }),
         { status: 200, headers: CORS_HEADERS }
       );
@@ -152,7 +152,7 @@ export default {
           const page = body.page || 1;
           const limit = body.limit || 20;
           // Versioned internal cache key namespace ensures deployments invalidate stale caches
-          const CACHE_NAMESPACE = "v5bx";
+          const CACHE_NAMESPACE = "v5by";
           const normalized = `${CACHE_NAMESPACE}:${body.contentType || body.category || "ALL"}:${body.genre || "ANY"}:${body.country || "ANY"}:p${page}:l${limit}:${(body.query || "").trim().toLowerCase()}`;
           cacheKey = new Request(`https://cache.sfinder.internal/discover?k=${encodeURIComponent(normalized)}`, {
             method: "GET"

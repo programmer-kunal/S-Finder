@@ -177,10 +177,8 @@ export class BroadDiscoveryEngine {
         originalLanguage: undefined,
         countryOfOrigin: item.countries.join(", ") || undefined,
         rating: item.rating ?? undefined,
-        voteCount: item.voteCount ?? undefined,
         synopsis: item.synopsis || "",
         posterUrl: item.posterUrl ?? undefined,
-        backdropUrl: undefined,
         matchExplanation,
         catalogSource: item.catalogSource
       };
