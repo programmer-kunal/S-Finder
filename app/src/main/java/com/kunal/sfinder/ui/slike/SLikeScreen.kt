@@ -312,6 +312,8 @@ fun rememberSLikeTabStateHolder(
 @Composable
 fun SLikeScreen(
     stateHolder: SLikeTabStateHolder = rememberSLikeTabStateHolder(),
+    savedIds: Set<String> = emptySet(),
+    onToggleSave: ((EntertainmentItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -341,7 +343,9 @@ fun SLikeScreen(
             },
             onWhereToWatch = { target ->
                 openWhereToWatch(context, target.title, target.releaseYear)
-            }
+            },
+            isSaved = item.id in savedIds,
+            onToggleSave = onToggleSave
         )
     }
 
@@ -481,7 +485,9 @@ fun SLikeScreen(
                             onFindSimilar = { item -> stateHolder.launchFromCard(item) },
                             onWhereToWatch = { item ->
                                 openWhereToWatch(context, item.title, item.releaseYear)
-                            }
+                            },
+                            savedIds = savedIds,
+                            onToggleSave = onToggleSave
                         )
                     }
 
@@ -643,7 +649,9 @@ private fun SLikeResultsList(
     onCloseResults: () -> Unit,
     onCardClick: (EntertainmentItem) -> Unit,
     onFindSimilar: (EntertainmentItem) -> Unit,
-    onWhereToWatch: (EntertainmentItem) -> Unit
+    onWhereToWatch: (EntertainmentItem) -> Unit,
+    savedIds: Set<String> = emptySet(),
+    onToggleSave: ((EntertainmentItem) -> Unit)? = null
 ) {
     LazyColumn(
         state = listState,
@@ -748,7 +756,9 @@ private fun SLikeResultsList(
                 item = item,
                 onClick = { onCardClick(item) },
                 onFindSimilar = onFindSimilar,
-                onWhereToWatch = onWhereToWatch
+                onWhereToWatch = onWhereToWatch,
+                isSaved = item.id in savedIds,
+                onToggleSave = onToggleSave
             )
         }
 

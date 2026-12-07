@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kunal.sfinder.data.local.RecentSearchEntity
 import com.kunal.sfinder.data.remote.ai.AiDiscoveryNetworkException
 import com.kunal.sfinder.data.remote.ai.AiDiscoveryRateLimitException
 import com.kunal.sfinder.data.remote.tvmaze.TvMazeNetworkException
@@ -121,6 +124,7 @@ class DiscoverTabStateHolder(
     var selectedGenre by mutableStateOf(initialGenre)
     var selectedCountry by mutableStateOf(initialCountry)
     var resultState by mutableStateOf<SearchResultState>(SearchResultState.Idle)
+    var onQueryRecorded: ((String) -> Unit)? = null
 
     private var searchJob: Job? = null
     private var currentRequestId: Int = 0
@@ -188,6 +192,9 @@ class DiscoverTabStateHolder(
         lastSubmittedContentType = contentType
         lastSubmittedGenre = genre
         lastSubmittedCountry = country
+        if (!isLoadMore && page == 1) {
+            onQueryRecorded?.invoke(trimmed)
+        }
 
         searchJob = coroutineScope.launch {
             if (isLoadMore) {
@@ -344,6 +351,11 @@ fun HomeScreen(
     repository: EntertainmentCatalogRepository = remember { AiCatalogRepository() },
     externalStateHolder: DiscoverTabStateHolder? = null,
     onFindSimilar: ((EntertainmentItem) -> Unit)? = null,
+    savedIds: Set<String> = emptySet(),
+    onToggleSave: ((EntertainmentItem) -> Unit)? = null,
+    recentSearches: List<RecentSearchEntity> = emptyList(),
+    onDeleteRecentSearch: ((String) -> Unit)? = null,
+    onClearRecentSearches: (() -> Unit)? = null,
     useScaffold: Boolean = true
 ) {
     val stateHolder = externalStateHolder ?: rememberDiscoverTabStateHolder(
@@ -393,7 +405,9 @@ fun HomeScreen(
             },
             onWhereToWatch = { target ->
                 openWhereToWatch(context, target.title, target.releaseYear)
-            }
+            },
+            isSaved = item.id in savedIds,
+            onToggleSave = onToggleSave
         )
     }
 
@@ -506,6 +520,25 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            if (stateHolder.searchQuery.isBlank() && recentSearches.isNotEmpty()) {
+                RecentSearchesRow(
+                    recentSearches = recentSearches,
+                    onSelectQuery = { query ->
+                        stateHolder.searchQuery = query
+                        stateHolder.executeSearch(
+                            query,
+                            stateHolder.selectedContentType,
+                            stateHolder.selectedGenre,
+                            stateHolder.selectedCountry,
+                            force = true
+                        )
+                    },
+                    onDeleteQuery = onDeleteRecentSearch,
+                    onClearAll = onClearRecentSearches
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             // Dynamic Content Area (Animated between Idle, Loading, Success, Empty, Error, Unsupported)
             Box(
                 modifier = Modifier
@@ -607,7 +640,9 @@ fun HomeScreen(
                                 onFindSimilar = onFindSimilar,
                                 onWhereToWatch = { target ->
                                     openWhereToWatch(context, target.title, target.releaseYear)
-                                }
+                                },
+                                savedIds = savedIds,
+                                onToggleSave = onToggleSave
                             )
                         }
 
@@ -678,6 +713,89 @@ fun HomeScreen(
         }
     } else {
         screenBody(modifier)
+    }
+}
+
+@Composable
+private fun RecentSearchesRow(
+    recentSearches: List<RecentSearchEntity>,
+    onSelectQuery: (String) -> Unit,
+    onDeleteQuery: ((String) -> Unit)? = null,
+    onClearAll: (() -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("recent_searches_section"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Recent Searches",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = ChampagneGoldLight,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            )
+            if (onClearAll != null) {
+                Text(
+                    text = "Clear",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = TextSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onClearAll() }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(
+                items = recentSearches,
+                key = { it.normalizedQuery }
+            ) { entry ->
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CinemaSurfaceElevated)
+                        .border(1.dp, CinemaBorder, RoundedCornerShape(50))
+                        .clickable { onSelectQuery(entry.displayQuery) }
+                        .padding(start = 12.dp, top = 6.dp, end = if (onDeleteQuery != null) 6.dp else 12.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = entry.displayQuery,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = TextPrimary,
+                            fontSize = 12.sp
+                        )
+                    )
+                    if (onDeleteQuery != null) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Remove ${entry.displayQuery}",
+                            tint = TextSecondary,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .clickable { onDeleteQuery(entry.normalizedQuery) }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -903,7 +1021,9 @@ private fun SearchResultsList(
     onPrivacyClick: () -> Unit = {},
     onCardClick: (EntertainmentItem) -> Unit = {},
     onFindSimilar: ((EntertainmentItem) -> Unit)? = null,
-    onWhereToWatch: ((EntertainmentItem) -> Unit)? = null
+    onWhereToWatch: ((EntertainmentItem) -> Unit)? = null,
+    savedIds: Set<String> = emptySet(),
+    onToggleSave: ((EntertainmentItem) -> Unit)? = null
 ) {
     LazyColumn(
         state = listState,
@@ -993,7 +1113,9 @@ private fun SearchResultsList(
                     item = item,
                     onClick = { onCardClick(item) },
                     onFindSimilar = onFindSimilar,
-                    onWhereToWatch = onWhereToWatch
+                    onWhereToWatch = onWhereToWatch,
+                    isSaved = item.id in savedIds,
+                    onToggleSave = onToggleSave
                 )
             }
 

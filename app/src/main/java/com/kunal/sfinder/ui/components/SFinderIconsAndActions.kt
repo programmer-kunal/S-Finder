@@ -121,6 +121,66 @@ val WatchlistBookmarkIcon: ImageVector by lazy {
 }
 
 /**
+ * Filled bookmark icon indicating a title is saved in Watchlist.
+ */
+val WatchlistBookmarkFilledIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "WatchlistBookmarkFilled",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(17f, 3f)
+            horizontalLineTo(7f)
+            curveTo(5.9f, 3f, 5f, 3.9f, 5f, 5f)
+            verticalLineTo(21f)
+            lineTo(12f, 18f)
+            lineTo(19f, 21f)
+            verticalLineTo(5f)
+            curveTo(19f, 3.9f, 18.1f, 3f, 17f, 3f)
+            close()
+        }
+    }.build()
+}
+
+/**
+ * Clean microphone icon for native zero-cost Voice Search.
+ */
+val VoiceMicIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "VoiceMic",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(12f, 14f)
+            curveTo(13.66f, 14f, 15f, 12.66f, 15f, 11f)
+            verticalLineTo(5f)
+            curveTo(15f, 3.34f, 13.66f, 2f, 12f, 2f)
+            curveTo(10.34f, 2f, 9f, 3.34f, 9f, 5f)
+            verticalLineTo(11f)
+            curveTo(9f, 12.66f, 10.34f, 14f, 12f, 14f)
+            close()
+            moveTo(17.3f, 11f)
+            curveTo(17.3f, 14f, 14.76f, 16.1f, 12f, 16.1f)
+            curveTo(9.24f, 16.1f, 6.7f, 14f, 6.7f, 11f)
+            horizontalLineTo(5f)
+            curveTo(5f, 14.41f, 7.72f, 17.23f, 11f, 17.72f)
+            verticalLineTo(21f)
+            horizontalLineTo(13f)
+            verticalLineTo(17.72f)
+            curveTo(16.28f, 17.23f, 19f, 14.41f, 19f, 11f)
+            horizontalLineTo(17.3f)
+            close()
+        }
+    }.build()
+}
+
+/**
  * Builds the zero-cost Google "Where to Watch" web lookup URL for a verified title.
  */
 fun buildWhereToWatchUrl(title: String, releaseYear: Int? = null): String {
@@ -160,7 +220,9 @@ fun TitleDetailDialog(
     item: EntertainmentItem,
     onDismiss: () -> Unit,
     onFindSimilar: (EntertainmentItem) -> Unit,
-    onWhereToWatch: (EntertainmentItem) -> Unit
+    onWhereToWatch: (EntertainmentItem) -> Unit,
+    isSaved: Boolean = false,
+    onToggleSave: ((EntertainmentItem) -> Unit)? = null
 ) {
     val scrollState = rememberScrollState()
 
@@ -287,6 +349,31 @@ fun TitleDetailDialog(
                                 color = ChampagneGoldLight
                             )
                         )
+                    }
+
+                    if (onToggleSave != null) {
+                        OutlinedButton(
+                            onClick = { onToggleSave(item) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, CinemaBorder, RoundedCornerShape(10.dp)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isSaved) WatchlistBookmarkFilledIcon else WatchlistBookmarkIcon,
+                                contentDescription = null,
+                                tint = ChampagneGoldLight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isSaved) "Saved in Watchlist" else "Save to Watchlist",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                            )
+                        }
                     }
                 }
             }

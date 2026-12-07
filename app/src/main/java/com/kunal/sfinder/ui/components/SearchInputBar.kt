@@ -1,5 +1,12 @@
 package com.kunal.sfinder.ui.components
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,12 +36,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.kunal.sfinder.ui.theme.ChampagneGold
 import com.kunal.sfinder.ui.theme.ChampagneGoldLight
 import com.kunal.sfinder.ui.theme.ChampagneGoldMuted
@@ -59,10 +68,26 @@ fun SearchInputBar(
     placeholder: String = "Describe a plot, mood, relationship, or remembered scene...",
     actionLabel: String = "Discover",
     hintLabel: String = "Press Discover to search",
-    buttonTestTag: String = "discover_button"
+    buttonTestTag: String = "discover_button",
+    enableVoiceSearch: Boolean = true
 ) {
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
     val isLongDescription = queryText.length > 80 || queryText.contains("\n")
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                focusManager.clearFocus()
+                onQueryChange(spoken)
+                onSearchSubmit(spoken)
+            }
+        }
+    }
 
     Column(
         modifier = modifier
@@ -95,14 +120,60 @@ fun SearchInputBar(
                 )
             },
             trailingIcon = {
-                if (queryText.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear search",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (enableVoiceSearch) {
+                        IconButton(
+                            onClick = {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                    )
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_LANGUAGE,
+                                        Locale.getDefault().toLanguageTag()
+                                    )
+                                    putExtra(
+                                        RecognizerIntent.EXTRA_PROMPT,
+                                        "Describe a movie, series, or mood..."
+                                    )
+                                }
+                                try {
+                                    voiceLauncher.launch(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(
+                                        context,
+                                        "Voice recognition not available on this device.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } catch (_: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        "Unable to start voice search.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.testTag("voice_search_button")
+                        ) {
+                            Icon(
+                                imageVector = VoiceMicIcon,
+                                contentDescription = "Voice Search",
+                                tint = ChampagneGoldLight,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (queryText.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             },

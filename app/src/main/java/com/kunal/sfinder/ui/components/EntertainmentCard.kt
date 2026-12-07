@@ -79,7 +79,10 @@ fun EntertainmentCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {},
     onFindSimilar: ((EntertainmentItem) -> Unit)? = null,
-    onWhereToWatch: ((EntertainmentItem) -> Unit)? = null
+    onWhereToWatch: ((EntertainmentItem) -> Unit)? = null,
+    isSaved: Boolean = false,
+    onToggleSave: ((EntertainmentItem) -> Unit)? = null,
+    extraActionsContent: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     Card(
@@ -223,64 +226,106 @@ fun EntertainmentCard(
                 )
             }
 
-            // Quick Actions: One-Tap "S Like" & Zero-Cost "Where to Watch"
+            // Quick Actions: One-Tap "S Like", "Where to Watch", & Watchlist Bookmark
             Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (onFindSimilar != null) {
-                    Row(
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onFindSimilar != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(ChampagneGoldMuted)
+                                .border(1.dp, ChampagneGold.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .clickable { onFindSimilar(item) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = SLikeSparklesIcon,
+                                contentDescription = "S Like",
+                                tint = ChampagneGoldLight,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "S Like",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = ChampagneGoldLight,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp
+                                )
+                            )
+                        }
+                    }
+
+                    Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(ChampagneGoldMuted)
-                            .border(1.dp, ChampagneGold.copy(alpha = 0.45f), RoundedCornerShape(50))
-                            .clickable { onFindSimilar(item) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            .background(CinemaSurfaceElevated)
+                            .border(1.dp, CinemaBorder, RoundedCornerShape(50))
+                            .clickable {
+                                if (onWhereToWatch != null) {
+                                    onWhereToWatch(item)
+                                } else {
+                                    openWhereToWatch(context, item.title, item.releaseYear)
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Icon(
-                            imageVector = SLikeSparklesIcon,
-                            contentDescription = "S Like",
-                            tint = ChampagneGoldLight,
-                            modifier = Modifier.size(13.dp)
-                        )
                         Text(
-                            text = "S Like",
+                            text = "Where to Watch",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = ChampagneGoldLight,
-                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Medium,
                                 fontSize = 11.sp
                             )
                         )
                     }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(CinemaSurfaceElevated)
-                        .border(1.dp, CinemaBorder, RoundedCornerShape(50))
-                        .clickable {
-                            if (onWhereToWatch != null) {
-                                onWhereToWatch(item)
-                            } else {
-                                openWhereToWatch(context, item.title, item.releaseYear)
-                            }
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "Where to Watch",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp
+                if (onToggleSave != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (isSaved) ChampagneGoldMuted else CinemaSurfaceElevated)
+                            .border(
+                                1.dp,
+                                if (isSaved) ChampagneGold.copy(alpha = 0.55f) else CinemaBorder,
+                                RoundedCornerShape(50)
+                            )
+                            .clickable { onToggleSave(item) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isSaved) WatchlistBookmarkFilledIcon else WatchlistBookmarkIcon,
+                            contentDescription = if (isSaved) "Remove from Watchlist" else "Save to Watchlist",
+                            tint = if (isSaved) ChampagneGold else TextSecondary,
+                            modifier = Modifier.size(15.dp)
                         )
-                    )
+                        Text(
+                            text = if (isSaved) "Saved" else "Save",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (isSaved) ChampagneGoldLight else TextSecondary,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp
+                            )
+                        )
+                    }
                 }
+            }
+
+            if (extraActionsContent != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                extraActionsContent()
             }
         }
     }
